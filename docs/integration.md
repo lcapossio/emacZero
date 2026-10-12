@@ -67,6 +67,9 @@ module eth_mac_sys #(
     // FIFO at gigabit line rate.
     parameter CLK_FREQ_HZ       = 100_000_000,
     parameter RGMII_SPEEDS      = "ALL",  // "ALL" | "1G_ONLY" | "10_100"
+    // GMII line rate in Mb/s: 1000, or 2500 for a 312.5 MHz GMII media clock
+    // (2500BASE-X). Sets the PAUSE quantum only.
+    parameter GMII_LINE_RATE    = 1000,
     parameter MII_DEBUG         = 0,      // 0 = debug capture/counters off
     // 0 = CTRL resets with tx_en/rx_en clear: no frame is sent or delivered
     // until software has programmed the MAC address and set them. 1 = both

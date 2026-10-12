@@ -65,13 +65,18 @@
 // Verilog 2001
 // =============================================================================
 
-module sfp_lb_tester (
-    input  wire         clk,           // 125 MHz
+module sfp_lb_tester #(
+    // Line rate on gmii_clk in Mb/s (1000 or 2500); sets the PAUSE quantum.
+    parameter GMII_LINE_RATE = 1000
+) (
+    input  wire         clk,           // 125 MHz: MAC system clock and tester
     input  wire         rst_n,
     input  wire [3:0]   ctrl,
-    input  wire         link_ok,       // both 1000BASE-X links up
+    input  wire         link_ok,       // both links up (any domain; synced here)
 
-    // GMII to the PCS/PMA (clk domain)
+    // GMII to the PCS/PMA, on gmii_clk: the PCS/PMA userclk2 (125 MHz at 1G,
+    // 312.5 MHz at 2.5G). At 1G it may be the same clock as clk.
+    input  wire         gmii_clk,
     output wire [7:0]   gmii_txd,
     output wire         gmii_tx_en,
     output wire         gmii_tx_er,
@@ -97,11 +102,12 @@ module sfp_lb_tester (
     // =========================================================================
     // Control synchronizers (static levels, so bitwise synchronizers are fine)
     // =========================================================================
-    (* ASYNC_REG = "TRUE" *) reg [3:0] ctrl_s0, ctrl_s1;
+    (* ASYNC_REG = "TRUE" *) reg [4:0] ctrl_s0, ctrl_s1;
     always @(posedge clk) begin
-        ctrl_s0 <= ctrl;
+        ctrl_s0 <= {link_ok, ctrl};
         ctrl_s1 <= ctrl_s0;
     end
+    wire link_up = ctrl_s1[4];
     wire run    = ctrl_s1[0];
     wire clr    = ctrl_s1[1];
     wire neg_en = ctrl_s1[2];
@@ -123,10 +129,11 @@ module sfp_lb_tester (
     wire        mac_tx_en, mac_tx_er;
 
     eth_mac_sys #(
-        .PHY_INTERFACE ("GMII"),
-        .MAX_FRAME     (9018),         // jumbo-capable (the old default)
-        .CLK_FREQ_HZ   (125_000_000),
-        .TXRX_EN_AT_RESET(1)           // TX/RX run from reset (the old default)
+        .PHY_INTERFACE   ("GMII"),
+        .GMII_LINE_RATE  (GMII_LINE_RATE),
+        .MAX_FRAME       (9018),         // jumbo-capable (the old default)
+        .CLK_FREQ_HZ     (125_000_000),
+        .TXRX_EN_AT_RESET(1)             // TX/RX run from reset (the old default)
     ) u_mac (
         .clk            (clk),
         .rst_n          (rst_n),
@@ -166,7 +173,7 @@ module sfp_lb_tester (
         .mii_rx_clk     (1'b0),
         .mii_col        (1'b0),
         .mii_crs        (1'b0),
-        .clk_125        (clk),
+        .clk_125        (gmii_clk),
         .clk_125_90     (1'b0),
         .clk_25         (1'b0),
         .clk_2_5        (1'b0),
@@ -180,7 +187,7 @@ module sfp_lb_tester (
         .phy_gmii_tx_en  (mac_tx_en),
         .phy_gmii_tx_er  (mac_tx_er),
         .phy_gmii_txc    (),
-        .phy_gmii_rx_clk (clk),
+        .phy_gmii_rx_clk (gmii_clk),
         .phy_gmii_rxd    (gmii_rxd),
         .phy_gmii_rx_dv  (gmii_rx_dv),
         .phy_gmii_rx_er  (gmii_rx_er),
@@ -256,17 +263,26 @@ module sfp_lb_tester (
     reg  [4:0]  short_step;            // 0..17
 
     // GMII fault injection after the MAC: at frame byte 42 (GMII byte 50,
-    // after preamble and SFD), flip bit 4 (bad FCS) or assert tx_er
-    reg  [11:0] gbyte;
-    always @(posedge clk or negedge rst_n) begin
-        if (!rst_n)                  gbyte <= 12'd0;
-        else if (!mac_tx_en)         gbyte <= 12'd0;
+    // after preamble and SFD), flip bit 4 (bad FCS) or assert tx_er. This
+    // runs on gmii_clk. The two enables are set before the request enters
+    // the MAC and held until its transaction ends, so a two-flop sync has
+    // them settled long before the frame leaves the MAC's TX FIFO.
+    wire inj_fcs_c  = (kind == K_NEG) && q_fcs;
+    wire inj_txer_c = (kind == K_NEG) && q_txer;
+    (* ASYNC_REG = "TRUE" *) reg [1:0] inj_s0, inj_s1;
+    always @(posedge gmii_clk) begin
+        inj_s0 <= {inj_txer_c, inj_fcs_c};
+        inj_s1 <= inj_s0;
+    end
+    reg  [11:0] gbyte = 12'd0;
+    always @(posedge gmii_clk) begin
+        if (!mac_tx_en)              gbyte <= 12'd0;
         else if (gbyte != 12'hFFF)   gbyte <= gbyte + 12'd1;
     end
-    wire inject = mac_tx_en && (gbyte == 12'd50) && (kind == K_NEG);
-    assign gmii_txd   = mac_txd ^ ((inject && q_fcs) ? 8'h10 : 8'h00);
+    wire inject = mac_tx_en && (gbyte == 12'd50);
+    assign gmii_txd   = mac_txd ^ ((inject && inj_s1[0]) ? 8'h10 : 8'h00);
     assign gmii_tx_en = mac_tx_en;
-    assign gmii_tx_er = mac_tx_er | (inject && q_txer);
+    assign gmii_tx_er = mac_tx_er | (inject && inj_s1[1]);
 
     wire [15:0] udp_sport = 16'hC000 | {4'd0, seq[11:0]};
     wire [15:0] udp_len_w = ip_len - 16'd20;      // UDP header + data
@@ -559,7 +575,7 @@ module sfp_lb_tester (
             // ---------------- request side ----------------
             case (state)
             S_IDLE: begin
-                if (run && link_ok && init_done)
+                if (run && link_up && init_done)
                     state <= S_PREP;
             end
             S_PREP: begin

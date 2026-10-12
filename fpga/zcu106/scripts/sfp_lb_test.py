@@ -3,15 +3,16 @@
 # Copyright (c) 2026 Leonardo Capossio - bard0 design
 """sfp_lb_test.py - Run the ZCU106 SFP0 <-> SFP1 loopback tests over JTAG.
 
-Needs the loopback bitstream (build_zcu106.tcl -tclargs lb) on the board, a
-fiber between the SFP0 and SFP1 modules, and a hw_server on :3121. Drives the
+Needs a loopback bitstream (build_zcu106.tcl -tclargs lb, or lb 2g5 for
+2500BASE-X) on the board, a fiber between the SFP0 and SFP1 modules, and a
+hw_server on :3121. Drives the
 fcapz EIO in zcu106_top through the fcapz host library from the fcapz
 submodule, over one hw_server session.
 
 The tester on SFP1 sends ARP requests, pings and UDP port-9999 frames to the
 emacZero demo on SFP0 and checks every reply. The tests:
 
-  links      identity, reference clock, both 1000BASE-X links up
+  links      identity, reference clock, line rate, both links up
   traffic    ARP / ICMP / UDP traffic for --seconds, every reply correct
   negative   frames the demo must ignore (wrong MAC / IP / ARP target / UDP
              port, bad IP or ICMP checksum, bad FCS, GMII tx_er) get no reply
@@ -23,8 +24,9 @@ emacZero demo on SFP0 and checks every reply. The tests:
   sfp0-laser the same with the SFP0 laser (J16 can force it on)
   sfp1-reset SFP1 PCS/PMA reset: link drops and comes back, clean traffic
   an-off     auto-negotiation off on both cores: link up, clean traffic,
-             then AN back on
+             then AN back on (skipped at 2.5G: the cores have no AN)
   an-restart AN restart on both cores: link comes back, clean traffic
+             (skipped at 2.5G)
   soak       long traffic run (--soak seconds, off by default)
 
     python fpga/zcu106/scripts/sfp_lb_test.py
@@ -44,9 +46,9 @@ from fcapz.cli import _chain_shape_kwargs          # noqa: E402
 from fcapz.eio import EioController                 # noqa: E402
 from fcapz.transport import XilinxHwServerTransport  # noqa: E402
 
-MARKER, LAYOUT = 0x106, 2
+MARKER, LAYOUT = 0x106, 3
 IN_W = 608
-FIELDS = [  # (name, lsb, width) within the EIO input, layout 2
+FIELDS = [  # (name, lsb, width) within the EIO input, layout 3
     ("tx_count", 0, 32),
     ("ok_arp", 32, 32),
     ("ok_icmp", 64, 32),
@@ -76,13 +78,14 @@ FIELDS = [  # (name, lsb, width) within the EIO input, layout 2
     ("tst_rx_frames", 496, 16),
     ("demo_rx_errs", 512, 16),
     ("tst_rx_errs", 528, 16),
-    ("userclk2_count", 544, 24),
+    ("userclk2_count", 544, 32),
     ("sfp0_resetdone", 576, 1),
     ("sfp1_resetdone", 577, 1),
     ("refclk_ready", 578, 1),
     ("an_disabled", 579, 1),
     ("refclk_si5328", 580, 1),
     ("mac_running", 581, 1),
+    ("rate_2g5", 582, 1),
     ("layout", 592, 4),
     ("marker", 596, 12),
 ]
@@ -240,14 +243,18 @@ def t_links(b, r, a):
         raise SystemExit("ERROR: not the current loopback bitstream "
                          "(build_zcu106.tcl -tclargs lb)")
     clk = "Si5328 (125 MHz)" if s["refclk_si5328"] else "USER_MGT_SI570 (156.25 MHz)"
-    r.add("INFO", "links", f"reference clock {clk}, AN "
-          f"{'disabled (DIP 0)' if s['an_disabled'] else 'enabled'}")
+    rate = "2500BASE-X" if s["rate_2g5"] else "1000BASE-X"
+    an = ("none at 2.5G" if s["rate_2g5"] else
+          "disabled (DIP 0)" if s["an_disabled"] else "enabled")
+    r.add("INFO", "links", f"{rate}, reference clock {clk}, AN {an}")
     mhz = userclk2_mhz(s)
-    r.check("links", abs(mhz - 125.0) < 0.1, f"userclk2 at {mhz:.3f} MHz")
+    want = 312.5 if s["rate_2g5"] else 125.0
+    r.check("links", abs(mhz - want) < want * 1e-3, f"userclk2 at {mhz:.3f} MHz "
+            f"(expected {want} MHz)")
     r.check("links", s["refclk_ready"], "reference clock ready")
     r.check("links", s["sfp0_resetdone"] and s["sfp1_resetdone"], "both GTs reset done")
     t = b.wait_links(30.0)
-    r.check("links", t is not None, "both 1000BASE-X links up, MAC running")
+    r.check("links", t is not None, f"both {rate} links up, MAC running")
 
 
 def t_traffic(b, r, a):
@@ -339,6 +346,9 @@ def t_sfp1_reset(b, r, a):
 
 
 def t_an_off(b, r, a):
+    if b.read()["rate_2g5"]:
+        r.add("SKIP", "an-off", "no auto-negotiation at 2.5G")
+        return
     if b.read()["an_disabled"]:
         r.add("SKIP", "an-off", "AN already disabled by DIP 0")
         return
@@ -361,6 +371,9 @@ def t_an_off(b, r, a):
 
 
 def t_an_restart(b, r, a):
+    if b.read()["rate_2g5"]:
+        r.add("SKIP", "an-restart", "no auto-negotiation at 2.5G")
+        return
     link_event(b, r, "an-restart", AN_RESTART, 0.1, expect_down=False)
 
 

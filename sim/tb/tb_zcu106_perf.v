@@ -47,6 +47,7 @@ module tb_zcu106_perf;
         .BLAST_START_DELAY (32'd0)
     ) dut (
         .clk        (clk),
+        .gmii_clk   (clk),
         .rst_n      (rst_n),
         .gmii_txd   (txd),
         .gmii_tx_en (tx_en),

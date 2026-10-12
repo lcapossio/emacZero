@@ -17,8 +17,11 @@
 //             datagrams back to the sender (payload: IFG delay, count, port,
 //             payload size; see udp_blast_trigger.v)
 //
-// Everything runs on one 125 MHz clock: the MAC system clock and both of its
-// GMII clocks. On the ZCU106 that is the PCS/PMA userclk2. The CSRs start at
+// The MAC system clock and the whole L3 stack run on clk (125 MHz). The GMII
+// side runs on gmii_clk, the PCS/PMA userclk2: 125 MHz at 1G, where it may be
+// the same clock as clk, or 312.5 MHz at 2.5G, where the MAC's gmii_cdc
+// carries frames between the two (throughput is then bounded by clk, about
+// 1 Gb/s each way, while frames go on the wire at 2.5G). The CSRs start at
 // their reset values (TX/RX enabled, 1G, IP 192.168.137.200) and are on the
 // s_axi port, for reading the MAC statistics; tie it off if unused. OUR_MAC
 // sets the address the ARP/ICMP/UDP responders answer with.
@@ -30,12 +33,15 @@ module zcu106_eth_demo #(
     parameter [15:0] UDP_ECHO_PORT = 16'd9999,
     // Cycles from a blast trigger to the first frame. 1 s gives a plain
     // `iperf -u -s` time to start; 0 starts at once.
-    parameter [31:0] BLAST_START_DELAY = 32'd125_000_000
+    parameter [31:0] BLAST_START_DELAY = 32'd125_000_000,
+    // Line rate on gmii_clk in Mb/s (1000 or 2500); sets the PAUSE quantum.
+    parameter GMII_LINE_RATE = 1000
 ) (
     input  wire       clk,            // 125 MHz
     input  wire       rst_n,
 
-    // GMII to the PCS/PMA (clk domain)
+    // GMII to the PCS/PMA (gmii_clk domain)
+    input  wire       gmii_clk,
     output wire [7:0] gmii_txd,
     output wire       gmii_tx_en,
     output wire       gmii_tx_er,
@@ -139,10 +145,11 @@ module zcu106_eth_demo #(
     wire        mac_rx_tvalid, mac_rx_tlast, mac_rx_terror, mac_rx_tsof;
 
     eth_mac_sys #(
-        .PHY_INTERFACE ("GMII"),
-        .MAX_FRAME     (9018),         // jumbo-capable (the old default)
-        .CLK_FREQ_HZ   (125_000_000),
-        .TXRX_EN_AT_RESET(1)           // TX/RX run from reset (the old default)
+        .PHY_INTERFACE   ("GMII"),
+        .GMII_LINE_RATE  (GMII_LINE_RATE),
+        .MAX_FRAME       (9018),         // jumbo-capable (the old default)
+        .CLK_FREQ_HZ     (125_000_000),
+        .TXRX_EN_AT_RESET(1)             // TX/RX run from reset (the old default)
     ) u_mac_sys (
         .clk            (clk),
         .rst_n          (rst_n),
@@ -185,7 +192,7 @@ module zcu106_eth_demo #(
         .mii_col        (1'b0),
         .mii_crs        (1'b0),
         // GMII TX clock (the RGMII group's clk_125); other RGMII ports unused
-        .clk_125        (clk),
+        .clk_125        (gmii_clk),
         .clk_125_90     (1'b0),
         .clk_25         (1'b0),
         .clk_2_5        (1'b0),
@@ -201,7 +208,7 @@ module zcu106_eth_demo #(
         .phy_gmii_tx_en  (gmii_tx_en),
         .phy_gmii_tx_er  (gmii_tx_er),
         .phy_gmii_txc    (),
-        .phy_gmii_rx_clk (clk),
+        .phy_gmii_rx_clk (gmii_clk),
         .phy_gmii_rxd    (gmii_rxd),
         .phy_gmii_rx_dv  (gmii_rx_dv),
         .phy_gmii_rx_er  (gmii_rx_er),

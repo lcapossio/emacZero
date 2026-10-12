@@ -47,6 +47,8 @@
 //     1G   : 512 bit-times = 512 ns       =   52 clk cycles (rounded up)
 //     100M :                = 5.12 us     =  512 cycles
 //     10M  :                = 51.2 us     = 5120 cycles
+// TICK_DIV_1G is the full-rate divider (cfg_speed 00 or 11). On a 2.5G GMII
+// build eth_mac_sys passes the 2.5G quantum (204.8 ns) in it.
 //
 // Verilog 2001
 // =============================================================================
@@ -66,7 +68,7 @@ module eth_pause #(
 
     // ---- Configuration / control ----
     input  wire [47:0] our_mac,
-    input  wire [1:0]  cfg_speed,             // 00=1G, 01=100M, 10=10M
+    input  wire [1:0]  cfg_speed,             // 00/11=full rate, 01=100M, 10=10M
     input  wire        cfg_pause_rx_en,       // honor incoming PAUSE
     input  wire        cfg_pause_tx_send,     // 1-cycle pulse: emit a PAUSE frame
     input  wire [15:0] cfg_pause_tx_quanta,   // quanta value to send
@@ -149,9 +151,10 @@ module eth_pause #(
     reg  pause_tick;
     reg  [15:0] pause_remaining;
     reg  [15:0] tick_cnt;
-    wire [15:0] tick_div = (cfg_speed == 2'b00) ? TICK_DIV_1G   :
-                           (cfg_speed == 2'b01) ? TICK_DIV_100M :
-                                                  TICK_DIV_10M;
+    // 11 is the full-rate code, as in gmii_cdc, so it takes the 1G divider.
+    wire [15:0] tick_div = (cfg_speed == 2'b01) ? TICK_DIV_100M :
+                           (cfg_speed == 2'b10) ? TICK_DIV_10M  :
+                                                  TICK_DIV_1G;
     wire any_busy   = tx_wire_busy || tx_wire_data_busy;
     wire start_hold = start_pend &&
                       (tx_wire_data_busy ||

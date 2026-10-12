@@ -3,14 +3,17 @@
 #
 # =============================================================================
 # build_zcu106.tcl - Vivado non-project build for emacZero on the AMD ZCU106
-# (1000BASE-X over SFP cage 0). The PCS/PMA IP is created from this script,
-# so no generated IP files are kept in the repository.
+# (1000BASE-X or 2500BASE-X over SFP cage 0). The PCS/PMA IP is created from
+# this script, so no generated IP files are kept in the repository.
 # Usage: vivado -mode batch -source fpga/zcu106/scripts/build_zcu106.tcl
-#            [-tclargs [si570|si5328] [lb]]
+#            [-tclargs [si570|si5328] [lb] [2g5]]
 # si570 (default) / si5328 picks the GTH reference clock: the USER_MGT_SI570
 # at 156.25 MHz, or the Si5328 programmed to 125 MHz.
 # lb adds the SFP0 <-> SFP1 loopback tester (a second PCS/PMA on SFP1,
 # sfp_lb_tester and an fcapz EIO); output goes to build_zcu106_lb/.
+# 2g5 builds the cores for 2500BASE-X (3.125 Gb/s, userclk2 312.5 MHz, no
+# auto-negotiation), with the MAC on a separate 125 MHz clock; si570 only.
+# The output directory gets a _2g5 suffix (build_zcu106_lb_2g5/, ...).
 # Run from the repository root directory.
 # =============================================================================
 
@@ -21,16 +24,22 @@ set l3_filelist rtl/eth_mac_sys_l3.f
 
 set refclk si570
 set lb 0
+set g25 0
 foreach arg $argv {
     switch -- $arg {
         si570   { set refclk si570 }
         si5328  { set refclk si5328 }
         lb      { set lb 1 }
+        2g5     { set g25 1 }
         default {
-            puts "ERROR: unknown argument '$arg' (use si570, si5328, lb)"
+            puts "ERROR: unknown argument '$arg' (use si570, si5328, lb, 2g5)"
             exit 1
         }
     }
+}
+if {$g25 && $refclk ne "si570"} {
+    puts "ERROR: 2g5 is supported with the si570 reference clock only"
+    exit 1
 }
 if {$refclk eq "si570"} {
     set refclk_mhz 156.25; set refclk_si5328 0
@@ -38,7 +47,15 @@ if {$refclk eq "si570"} {
     set refclk_mhz 125;    set refclk_si5328 1
 }
 set outdir [expr {$lb ? "build_zcu106_lb" : "build_zcu106"}]
-puts "GTH reference clock: $refclk ($refclk_mhz MHz), SFP1 loopback: $lb"
+# PCS/PMA module name and rate. The 2.5G cores have no AN ports, so they are
+# separate modules, which zcu106_top picks with LINE_RATE_2G5.
+if {$g25} {
+    append outdir _2g5
+    set pcs pcs_pma_2500basex; set rate 2_5G
+} else {
+    set pcs pcs_pma_1000basex; set rate 1G
+}
+puts "GTH reference clock: $refclk ($refclk_mhz MHz), SFP1 loopback: $lb, 2.5G: $g25"
 
 proc read_verilog_filelist {path} {
     set fh [open $path r]
@@ -58,20 +75,23 @@ proc read_verilog_filelist {path} {
 
 # Start the IP from scratch: synth_ip will not overwrite the checkpoint of an
 # earlier build (an error even with -force, which then keeps the old netlist).
-file delete -force $outdir/ip/pcs_pma_1000basex $outdir/ip/pcs_pma_1000basex_ns
+file delete -force $outdir/ip/$pcs $outdir/ip/${pcs}_ns
 file mkdir $outdir/ip
 create_project -in_memory -part $part
 set_property target_language Verilog [current_project]
 
 # -----------------------------------------------------------------------------
-# 1G/2.5G Ethernet PCS/PMA: 1000BASE-X, GTH, refclk per $refclk, shared logic in
-# core, no MDIO (configuration_vector instead), 50 MHz independent clock.
+# 1G/2.5G Ethernet PCS/PMA: 1000BASE-X (MaxDataRate 1G, or 2_5G for
+# 2500BASE-X), GTH, refclk per $refclk, shared logic in core, no MDIO
+# (configuration_vector instead), 50 MHz independent clock. At 2.5G the IP
+# disables auto-negotiation, so it is only requested at 1G.
 # GT_Location is the SFP0 channel, GTHE4_CHANNEL_X0Y10 (SFP1 is X0Y11).
 # -----------------------------------------------------------------------------
 create_ip -name gig_ethernet_pcs_pma -vendor xilinx.com -library ip \
-    -module_name pcs_pma_1000basex -dir $outdir/ip -force
+    -module_name $pcs -dir $outdir/ip -force
 set_property -dict [list \
     CONFIG.Standard             1000BASEX \
+    CONFIG.MaxDataRate          $rate \
     CONFIG.Physical_Interface   Transceiver \
     CONFIG.GT_Type              GTH \
     CONFIG.GT_Location          X0Y10 \
@@ -79,18 +99,19 @@ set_property -dict [list \
     CONFIG.DrpClkRate           50.0 \
     CONFIG.SupportLevel         Include_Shared_Logic_in_Core \
     CONFIG.Management_Interface false \
-    CONFIG.Auto_Negotiation     true \
-] [get_ips pcs_pma_1000basex]
-generate_target all [get_ips pcs_pma_1000basex]
-synth_ip [get_ips pcs_pma_1000basex]
+] [get_ips $pcs]
+if {!$g25} { set_property CONFIG.Auto_Negotiation true [get_ips $pcs] }
+generate_target all [get_ips $pcs]
+synth_ip [get_ips $pcs]
 
 # Loopback build: a second core for SFP1 without shared logic; it takes the
-# reference clock, user clocks and resets from pcs_pma_1000basex.
+# reference clock, user clocks and resets from the SFP0 core.
 if {$lb} {
     create_ip -name gig_ethernet_pcs_pma -vendor xilinx.com -library ip \
-        -module_name pcs_pma_1000basex_ns -dir $outdir/ip -force
+        -module_name ${pcs}_ns -dir $outdir/ip -force
     set_property -dict [list \
         CONFIG.Standard             1000BASEX \
+        CONFIG.MaxDataRate          $rate \
         CONFIG.Physical_Interface   Transceiver \
         CONFIG.GT_Type              GTH \
         CONFIG.GT_Location          X0Y11 \
@@ -98,10 +119,10 @@ if {$lb} {
         CONFIG.DrpClkRate           50.0 \
         CONFIG.SupportLevel         Include_Shared_Logic_in_Example_Design \
         CONFIG.Management_Interface false \
-        CONFIG.Auto_Negotiation     true \
-    ] [get_ips pcs_pma_1000basex_ns]
-    generate_target all [get_ips pcs_pma_1000basex_ns]
-    synth_ip [get_ips pcs_pma_1000basex_ns]
+    ] [get_ips ${pcs}_ns]
+    if {!$g25} { set_property CONFIG.Auto_Negotiation true [get_ips ${pcs}_ns] }
+    generate_target all [get_ips ${pcs}_ns]
+    synth_ip [get_ips ${pcs}_ns]
 }
 
 # -----------------------------------------------------------------------------
@@ -147,7 +168,7 @@ puts "============================================================"
 puts "  Synthesizing $top for $part"
 puts "============================================================"
 synth_design -top $top -part $part -flatten_hierarchy rebuilt \
-    -generic REFCLK_SI5328=$refclk_si5328
+    -generic REFCLK_SI5328=$refclk_si5328 -generic LINE_RATE_2G5=$g25
 write_checkpoint -force $outdir/post_synth.dcp
 report_utilization -file $outdir/utilization_synth.rpt
 

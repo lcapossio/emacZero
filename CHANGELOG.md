@@ -523,6 +523,21 @@ assigned; integrators on `v0.1.0` should update. Details are under Fixed.
   errors, GMII `rx_er`). New `fpga/zcu106/scripts/sfp_counters.py` reads and
   clears them, to tell a frame lost in the FPGA from one lost on the link.
   `ZCU106-PERF` checks the MAC's TX frame count against every frame on GMII.
+- **2500BASE-X on the ZCU106** (`build_zcu106.tcl` with `-tclargs 2g5`, Si570
+  reference clock only). The PCS/PMA cores are built with `MaxDataRate 2_5G`
+  (3.125 Gb/s, userclk2 at 312.5 MHz); the IP has no auto-negotiation at
+  2.5G. The MAC's GMII side runs on userclk2, one byte per clock; its system
+  side, the demo, the tester and the JTAG-AXI bridge run on 125 MHz from an
+  MMCM, so throughput is capped at about 1 Gb/s per direction (wire-rate
+  2.5G needs the system side at 312.5 MHz too). `zcu106_eth_demo` and
+  `sfp_lb_tester` gain a `gmii_clk` input. The loopback EIO is layout 3: a
+  32-bit userclk2 meter and a 2.5G flag (bit 582). `sfp_lb_test.py` checks
+  for 312.5 MHz and skips the auto-negotiation tests at 2.5G. New
+  `ZCU106-SFP-LB-2G5` simulates the loopback with a 312.5 MHz GMII clock.
+- `eth_mac_sys` parameter `GMII_LINE_RATE` (1000, or 2500 with
+  `PHY_INTERFACE="GMII"`; anything else fails elaboration). At 2500 the
+  received-PAUSE quantum is 204.8 ns instead of 512 ns. New
+  `ETH-MAC-SYS-PAUSE-2G5` runs the PAUSE test at 2500.
 - `udp_blast_trigger` takes an optional UDP payload size in trigger bytes
   9..10 (`payload_size` output, `DEFAULT_PAYLOAD` parameter). Shorter
   triggers behave as before.
@@ -771,6 +786,10 @@ assigned; integrators on `v0.1.0` should update. Details are under Fixed.
   value are unchanged. Known limit, still open: on GMII and RGMII a received
   PAUSE frame stops new frames entering the TX CDC FIFO, but frames already
   in it (up to about 7 KB) still go out. On MII the hold-off acts at the wire.
+- **`eth_pause` timed `CTRL[4:3]` = `11` as 10M.** The rest of the RGMII path
+  (`gmii_cdc`, `rgmii_if`) treats the reserved code `11` as 1G, so a received
+  PAUSE frame held TX 100x too long. `11` now takes the 1G quantum. New
+  `ETH-PAUSE-SPEED` checks the hold-off for all four codes.
 - **`RX_FRAME` and `RX_ERR` overcounted under RX backpressure.** They counted
   every cycle with `m_axis_tvalid && m_axis_tlast`, without `m_axis_tready`,
   so a TLAST word held at the RX FIFO head by a stalled sink was counted once
