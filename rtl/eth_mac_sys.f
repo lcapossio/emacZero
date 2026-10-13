@@ -30,3 +30,5 @@ rtl/gmii_if.v
 rtl/gmii_cdc.v
 rtl/net/tx_csum_off.v
 rtl/eth_mac_sys.v
+# Optional wide user port (axis_wide_cdc) for a MAC on the line byte clock
+rtl/axis_wide_cdc.v

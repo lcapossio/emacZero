@@ -31,7 +31,9 @@
 // 312.5 MHz (one byte per clock, e.g. a 2500BASE-X PCS/PMA core). The datapath
 // is unchanged; only the PAUSE quantum (512 bit times = 204.8 ns) differs.
 // clk still moves one byte per cycle, so wire-rate 2.5G needs clk at
-// 312.5 MHz too; a slower clk caps throughput at one byte per clk.
+// 312.5 MHz too; a slower clk caps throughput at one byte per clk. To keep
+// the user logic slower and wider, put axis_wide_cdc in front of the AXIS
+// ports (e.g. 32 bits at 125 MHz).
 // =============================================================================
 
 module eth_mac_sys #(

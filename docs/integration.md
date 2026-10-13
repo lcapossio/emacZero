@@ -30,6 +30,7 @@ Default MAC: 02:00:00:00:00:01 (locally administered).
 | `gmii_cdc.v` | GMII clock domain crossing bridge (GMII and RGMII modes) |
 | `rgmii_if.v` | RGMII DDR interface using vendor-agnostic wrappers |
 | `gmii_if.v` | GMII pin interface: registered SDR I/O + transmit-clock (GTX_CLK) forwarding |
+| `axis_wide_cdc.v` | Optional wide (e.g. 32-bit) AXIS user port on its own clock, for a MAC running at the line byte rate (2.5G) |
 | `ddr_output.v` | Vendor-agnostic DDR output (Xilinx ODDR / Intel / behavioral) |
 | `ddr_input.v` | Vendor-agnostic DDR input (Xilinx IDDR / Intel / behavioral) |
 | `crc32.v` | IEEE 802.3 CRC-32 (reflected polynomial 0xEDB88320) |
@@ -68,7 +69,8 @@ module eth_mac_sys #(
     parameter CLK_FREQ_HZ       = 100_000_000,
     parameter RGMII_SPEEDS      = "ALL",  // "ALL" | "1G_ONLY" | "10_100"
     // GMII line rate in Mb/s: 1000, or 2500 for a 312.5 MHz GMII media clock
-    // (2500BASE-X). Sets the PAUSE quantum only.
+    // (2500BASE-X). Sets the PAUSE quantum only. For 2.5G line rate, run clk
+    // at 312.5 MHz too and put axis_wide_cdc in front of the AXIS ports.
     parameter GMII_LINE_RATE    = 1000,
     parameter MII_DEBUG         = 0,      // 0 = debug capture/counters off
     // 0 = CTRL resets with tx_en/rx_en clear: no frame is sent or delivered

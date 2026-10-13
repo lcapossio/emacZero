@@ -537,6 +537,20 @@ assigned; integrators on `v0.1.0` should update. Details are under Fixed.
   On hardware (SFP0 to SFP1 over fiber), every loopback test passes; a
   10-minute soak answered 25,023,553 requests correctly (bit error rate
   < 1.4e-11).
+- **2.5G line rate.** New `rtl/axis_wide_cdc.v`: a wide AXIS user port
+  (`USER_BYTES`, default 4) on its own clock in front of `eth_mac_sys`'s byte
+  ports, through async FIFOs, packing and unpacking at one byte per MAC clock.
+  With it the MAC runs on the 2500BASE-X `userclk2` (312.5 MHz, system and
+  GMII clocks) while the user logic runs 32 bits wide at 125 MHz. The core
+  RTL is unchanged. On the ZCU106 (`build_zcu106.tcl` with `-tclargs
+  stream`, `zcu106_stream_top`, `sfp_stream_node`, `sfp_stream_test.py`) two
+  such MACs, both checksum offloads built, send to each other over a fiber
+  between SFP0 and SFP1 at 100.00% of the 2.5G line rate in both directions
+  at once for 1514-, 512- and 60-byte frames, with every frame checked and
+  none bad or lost (a 10-minute run at 1514 bytes: 121,917,865 frames each
+  way, bit error rate < 1e-12); timing closes at 312.5 MHz with WNS
+  +0.125 ns. New
+  simulations `AXIS-WIDE-CDC`, `ETH-MAC-SYS-WIDE-2G5` and `ZCU106-STREAM`.
 - `eth_mac_sys` parameter `GMII_LINE_RATE` (1000, or 2500 with
   `PHY_INTERFACE="GMII"`; anything else fails elaboration). At 2500 the
   received-PAUSE quantum is 204.8 ns instead of 512 ns. New

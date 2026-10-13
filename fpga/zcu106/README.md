@@ -356,7 +356,8 @@ What changes from the 1G build:
   JTAG-AXI bridge run on 125 MHz from an MMCM on the 300 MHz user clock;
   the MAC's `gmii_cdc` FIFOs carry frames between the two. The datapath moves
   one byte per system clock, so throughput is capped at about 1 Gb/s in each
-  direction. Wire-rate 2.5G needs the system side at 312.5 MHz too.
+  direction. The [line-rate build](#25g-line-rate-build) runs the MAC at
+  312.5 MHz instead and reaches the full 2.5G.
 - **No auto-negotiation.** The IP has none at 2.5G (the AN ports are
   removed), so DIP switch 0 has no effect, and the `an-off` and `an-restart`
   tests are skipped. The link partner must also run 2500BASE-X without AN.
@@ -384,6 +385,55 @@ Loopback results with SFP0 and SFP1 joined by a fiber (Si570 clock):
 The `ZCU106-SFP-LB-2G5` simulation runs the loopback with a 312.5 MHz GMII
 clock and checks that a long reply goes out whole at 3.2 ns per byte.
 Throughput to a 2.5G host has not been measured.
+
+### 2.5G line-rate build
+
+`-tclargs stream` builds `zcu106_stream_top` (output in
+`build_zcu106_stream/`) to show the MAC at full 2.5G line rate. It needs the
+same SFP0 <-> SFP1 fiber.
+
+```
+SFP0 <-> PCS/PMA <-GMII-> eth_mac_sys <-> axis_wide_cdc <-32-bit-> generator / checker 1
+ ||fiber                  (312.5 MHz)                   (125 MHz)
+SFP1 <-> PCS/PMA <-GMII-> eth_mac_sys <-> axis_wide_cdc <-32-bit-> generator / checker 2
+```
+
+Each side is `sfp_stream_node.v`: an
+`eth_mac_sys` on `userclk2` (312.5 MHz as system clock and GMII clocks,
+`GMII_LINE_RATE = 2500`, both checksum offloads built), `rtl/axis_wide_cdc.v`
+for a 32-bit user port on 125 MHz, a generator that sends frames back to back
+and a checker that verifies every frame from the other side: header, length,
+every payload byte, sequence number. Both directions run at once. The ARP /
+ping / UDP-echo demo is not in this build; its L3 blocks do not run at
+312.5 MHz.
+
+```bash
+vivado -mode batch -source fpga/zcu106/scripts/build_zcu106.tcl -tclargs stream
+vivado -mode batch -source fpga/zcu106/scripts/program_zcu106.tcl -tclargs build_zcu106_stream/zcu106_stream_top.bit
+python fpga/zcu106/scripts/sfp_stream_test.py                         # 1514, 512, 60 bytes
+python fpga/zcu106/scripts/sfp_stream_test.py --lengths 1514 --seconds 600
+```
+
+The script runs each frame length for 6 s and reads each checker's byte
+count over a 2.147 s window (2^28 cycles of the 125 MHz clock). Line rate
+for a frame of L bytes (before the FCS) is 312.5 MB/s x L / (L + 24): FCS,
+preamble and the 12-byte gap take the other 24 bytes.
+
+Results, both directions at once (timing: WNS +0.125 ns, WHS +0.010 ns):
+
+| Frame length | Frame data, each direction | On the wire | Frames each way (6 s) | Bad / lost |
+|---|---|---|---|---|
+| 1514 B | 2.4610 Gb/s | 2.5000 Gb/s, 100.00% | 1,229,908 | 0 / 0 |
+| 512 B | 2.3881 Gb/s | 2.5000 Gb/s, 100.00% | 3,526,623 | 0 / 0 |
+| 60 B | 1.7857 Gb/s | 2.5000 Gb/s, 100.00% | 22,606,869 | 0 / 0 |
+
+A 10-minute run at 1514 bytes carried 121,917,865 frames each way at the same
+rate, all good, none lost, no link drops: 2.95e12 frame bits without an
+error, a bit error rate below 1e-12 (95% confidence).
+
+LEDs in this build: 0 SFP0 link, 1 SFP1 link, 2 both GTs reset done,
+3 / 4 side 1 / 2 sending, 5 any bad or lost frame since clear, 6 MACs out of
+reset, 7 heartbeat.
 
 ## Si5328 build
 
@@ -418,6 +468,8 @@ On the test board the loopback build's frequency meter read userclk2 at
 | `rtl/zcu106_top.v` | Board top: clocks, refclk select (`REFCLK_SI5328`), PCS/PMA, LEDs; SFP1 loopback under `ZCU106_SFP1_LB` |
 | `rtl/zcu106_eth_demo.v` | emacZero MAC (GMII) plus the ARP / ICMP / UDP-echo demo |
 | `rtl/sfp_lb_tester.v` | Loopback tester: its own MAC, request generator and reply checker |
+| `rtl/zcu106_stream_top.v` | 2.5G line-rate build top (`stream`): two PCS/PMA cores, two stream nodes, EIO |
+| `rtl/sfp_stream_node.v` | MAC at 312.5 MHz, 32-bit `axis_wide_cdc` port, frame generator and checker |
 | `rtl/i2c_init.v` | Power-up I2C register writer with NACK retry |
 | `rtl/zcu106_si5328_rom.vh` | I2C write list: mux select and Si5328 registers |
 | `constraints/zcu106.xdc` | Pins (from the Vivado ZCU106 board files) and clocks |
@@ -427,6 +479,7 @@ On the test board the loopback build's frequency meter read userclk2 at
 | `scripts/build_zcu106.tcl` | Non-project Vivado build, including IP generation |
 | `scripts/program_zcu106.tcl` | Program a bitstream (default `build_zcu106/zcu106_top.bit`) over JTAG |
 | `scripts/sfp_lb_test.py` | Run the loopback tests through the fcapz EIO |
+| `scripts/sfp_stream_test.py` | Run the 2.5G line-rate test through the fcapz EIO |
 | `scripts/sfp_perf_test.py` | Host throughput test against the demo's iperf2 sink and UDP blast |
 | `scripts/sfp_counters.py` | Read or clear the MAC statistics and PCS/PMA event counters over JTAG |
 

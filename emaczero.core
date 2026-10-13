@@ -29,6 +29,7 @@ filesets:
       - rtl/gmii_cdc.v
       - rtl/net/tx_csum_off.v
       - rtl/eth_mac_sys.v
+      - rtl/axis_wide_cdc.v
     file_type: verilogSource
 
   # VHDL port of rtl_core (docs/vhdl_port.md). The target package replaces the
