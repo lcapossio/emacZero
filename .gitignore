@@ -32,3 +32,6 @@ sim/parity/**/*.o
 .formal_*/
 .synthcmp_*/
 _vhdl_netlist_*.v
+
+# Vivado 2025.2 writes this report to the working directory
+tight_setup_hold_pins.txt
