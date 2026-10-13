@@ -1,9 +1,10 @@
-# ZCU106 SFP Demo (1000BASE-X)
+# ZCU106 SFP Demo (1000BASE-X, 2500BASE-X)
 
 This directory runs emacZero on the AMD ZCU106 (`xczu7ev-ffvc1156-2-e`)
 through **SFP cage 0** at 1 Gb/s. It uses the MAC's `PHY_INTERFACE="GMII"`
 mode behind the AMD 1G/2.5G Ethernet PCS/PMA IP (1000BASE-X on a GTH
-transceiver). The demo answers ARP and ping, echoes UDP on port 9999, and
+transceiver). A [2500BASE-X build](#2500base-x-build) runs the same demo at
+2.5 Gb/s line rate. The demo answers ARP and ping, echoes UDP on port 9999, and
 has the Arty demo's throughput test: an iperf2 UDP sink and a line-rate UDP
 generator.
 
@@ -333,6 +334,56 @@ Still open:
   of this test) never got a reply, with both links up; it failed every time
   it was loaded, while later builds of both clocks passed every time. It has
   not been explained.
+
+## 2500BASE-X build
+
+`-tclargs 2g5` (with or without `lb`) builds the PCS/PMA cores for
+2500BASE-X: the same 1G/2.5G Ethernet PCS/PMA IP with `MaxDataRate 2_5G`.
+The line runs at 3.125 Gb/s and `userclk2` at 312.5 MHz. Only the Si570
+reference clock is supported; output goes to `build_zcu106_2g5/` or
+`build_zcu106_lb_2g5/`.
+
+```bash
+vivado -mode batch -source fpga/zcu106/scripts/build_zcu106.tcl -tclargs lb 2g5
+vivado -mode batch -source fpga/zcu106/scripts/program_zcu106.tcl -tclargs build_zcu106_lb_2g5/zcu106_top.bit
+python fpga/zcu106/scripts/sfp_lb_test.py
+```
+
+What changes from the 1G build:
+
+- **Clocks.** The MAC's GMII side runs on `userclk2` (312.5 MHz, one byte
+  per clock). The MAC's system side, the demo, the loopback tester and the
+  JTAG-AXI bridge run on 125 MHz from an MMCM on the 300 MHz user clock;
+  the MAC's `gmii_cdc` FIFOs carry frames between the two. The datapath moves
+  one byte per system clock, so throughput is capped at about 1 Gb/s in each
+  direction. Wire-rate 2.5G needs the system side at 312.5 MHz too.
+- **No auto-negotiation.** The IP has none at 2.5G (the AN ports are
+  removed), so DIP switch 0 has no effect, and the `an-off` and `an-restart`
+  tests are skipped. The link partner must also run 2500BASE-X without AN.
+- **PAUSE.** The MACs are built with `GMII_LINE_RATE = 2500`, so a received
+  PAUSE quantum is 204.8 ns.
+- **Modules.** 1000BASE-T copper SFPs cannot carry 2500BASE-X. Use fiber
+  modules rated for 2.5G or more.
+- The heartbeat LED runs on `userclk2`, so it blinks 2.5 times faster.
+- The loopback EIO reports a 2.5G flag and the `userclk2` meter, which
+  `sfp_lb_test.py` checks against 312.5 MHz.
+
+Loopback results with SFP0 and SFP1 joined by a fiber (Si570 clock):
+
+| | 2500BASE-X |
+|---|---|
+| 10 min soak | 25,023,553 requests, all correct |
+| Bit error rate (95% confidence) | < 1.4e-11 |
+| Worst round trip | 47.5 us (1472-byte UDP) |
+| Traffic (30 s) | 1,253,330 requests, all correct |
+| Negative variants 0..7 | all ignored |
+| Short payloads (5 s) | 829,239 of 829,239 correct |
+| SFP1 reset | links recover in 0.1 s, clean traffic after |
+| Laser off (either cage) | no link drop: skipped |
+
+The `ZCU106-SFP-LB-2G5` simulation runs the loopback with a 312.5 MHz GMII
+clock and checks that a long reply goes out whole at 3.2 ns per byte.
+Throughput to a 2.5G host has not been measured.
 
 ## Si5328 build
 
