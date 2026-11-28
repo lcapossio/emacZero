@@ -105,12 +105,14 @@ set_clock_groups -asynchronous \
 # toggle) from RX to TX, beside single-bit synchronizers (link fault, PAUSE
 # events). Not cut: bounded under the 3.103 ns period, so the value has
 # settled when it is read.
-foreach p {0 1} {
-    set txc [get_clocks -include_generated_clocks txoutclk$p]
-    set rxc [get_clocks -include_generated_clocks rxoutclk$p]
-    set_max_delay -datapath_only -from $rxc -to $txc 3.0
-    set_max_delay -datapath_only -from $txc -to $rxc 3.0
-}
+set txc0 [get_clocks -include_generated_clocks txoutclk0]
+set rxc0 [get_clocks -include_generated_clocks rxoutclk0]
+set txc1 [get_clocks -include_generated_clocks txoutclk1]
+set rxc1 [get_clocks -include_generated_clocks rxoutclk1]
+set_max_delay -datapath_only -from $rxc0 -to $txc0 3.0
+set_max_delay -datapath_only -from $txc0 -to $rxc0 3.0
+set_max_delay -datapath_only -from $rxc1 -to $txc1 3.0
+set_max_delay -datapath_only -from $txc1 -to $rxc1 3.0
 # clk_app <-> the GT user clocks carry the MAC frame FIFOs, the statistics
 # FIFOs and the event counters: Gray pointers, and data words or snapshots
 # that a synchronized request or pointer qualifies. Not cut: bound every such
