@@ -960,10 +960,12 @@ async def sys_link_fault(dut):
     await tb.setup()
     await tb.clear_counters()
     rng = tb.rng
-    rs = dut.u_sys.u_rs
+    mac = dut.u_sys
+    rs = mac.u_rs
+    rx_errors = (mac.st_fcs, mac.st_ctl, mac.st_over, mac.st_under)
     frames = [make_frame(rng, rng.randint(60, 300), seq=i) for i in range(400)]
     mon = {"cyc": 0, "rise": None, "late": [], "rf": 0, "rf_bad": 0, "held": False,
-           "send_rf": 0}
+           "send_rf": 0, "rx_good": 0}
 
     async def watch():
         d = dut
@@ -971,6 +973,8 @@ async def sys_link_fault(dut):
             await RisingEdge(d.gt_clk)
             await ReadOnly()
             mon["cyc"] += 1
+            if int(mac.st_done.value) and not any(int(err.value) for err in rx_errors):
+                mon["rx_good"] += 1
             f = int(rs.tx_fault.value)
             if f and mon["rise"] is None:
                 mon["rise"] = mon["cyc"]
@@ -1003,10 +1007,15 @@ async def sys_link_fault(dut):
             break
     st = await tb.read(R_STATUS)
     assert st & 0x8 and not st & 0x10 and not st & 1, f"STATUS {st:02x} with the line cut"
-    n_cut = len(tb.got)
+    # Completed frames may still be draining to the application. Check for
+    # new good frames at the RX MAC, ahead of the checksum stage and FIFO.
+    rx_good_at_fault = mon["rx_good"]
+    assert rx_good_at_fault >= len(tb.got) > 0, "RX MAC monitor missed frames before the cut"
     await ClockCycles(dut.gt_clk, 3000)
+    # Let the monitor sample the final rising edge before releasing the cut.
+    await FallingEdge(dut.gt_clk)
     assert mon["rf"] > 1000, f"{mon['rf']} remote fault words with the line cut"
-    assert len(tb.got) == n_cut, "frames received with the line cut"
+    assert mon["rx_good"] == rx_good_at_fault, "new good frames received with the line cut"
     assert mon["held"], "the app side was not held off"
     assert not sender.done()
     dut.cut.value = 0
@@ -1025,12 +1034,13 @@ async def sys_link_fault(dut):
     assert not mon["late"], f"frames started with a fault seen: {mon['late'][:4]}"
     assert mon["rf_bad"] == 0, "remote fault words without a local fault"
     idx = {f: i for i, f in enumerate(frames)}
-    for g in tb.got:
-        assert g[1] or g[0] in idx, "corrupt frame delivered as good"
-    good = [idx[g[0]] for g in tb.got if not g[1]]
-    assert good == sorted(good), "frames out of order"
-    assert good[-1] == len(frames) - 1, "last frame missing"
-    missing = sorted(set(range(len(frames))) - set(good))
+    for data, tuser, _ in tb.got:
+        assert not tuser, "error-marked frame delivered with RX pass-through disabled"
+        assert data in idx, "corrupt frame delivered as good"
+    received = [idx[data] for data, _, _ in tb.got]
+    assert received == sorted(set(received)), "frames duplicated or out of order"
+    assert received[-1] == len(frames) - 1, "last frame missing"
+    missing = sorted(set(range(len(frames))) - set(received))
     dut._log.info("missing frames around the cut: %s", missing)
     assert missing and missing[-1] - missing[0] == len(missing) - 1, \
         f"missing frames not one run: {missing}"

@@ -7,7 +7,7 @@
 #   ghdl   -> ghdl -a --std=93 $(grep -v '^#' rtl/eth_mac_sys_10g_vhdl.f)
 #   vivado -> read_vhdl <each file>
 # Nothing here depends on the vendor target, so no target package is needed.
-# Each module is proven equivalent to its Verilog golden in sim/parity/.
+# See sim/parity/ for the manifests and docs/vhdl_port.md for proof status.
 #
 # Tops: eth_mac_sys_10g (MAC system), pcs10gbr (PCS)
 rtl/vhdl/emz_util_pkg.vhd

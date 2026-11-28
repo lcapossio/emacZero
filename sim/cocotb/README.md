@@ -290,7 +290,8 @@ byte's span from `len*period` to `(len-1)*period+1`.
 
 ## 10GBASE-R
 
-Verilog only for now (the suites skip the VHDL run).
+The reusable MAC and PCS suites run on Icarus and GHDL. The ZCU106 bring-up
+suites use the Verilog board logic and run on Icarus.
 
 - `pcs10gbr_enc`, `pcs10gbr_dec`, `pcs10gbr`: the PCS in `rtl/pcs10gbr*.v`
   against a reference model written from the IEEE 802.3 clause 49 tables

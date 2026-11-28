@@ -9,8 +9,8 @@
 --   m_axis <- RX frame FIFO <- filter <- [csum check] <- eth_mac_10g_rx <- XGMII RX
 --                                                                   RS <-'
 --
--- VHDL port of rtl/eth_mac_sys_10g.v (formally proven equivalent; see
--- sim/parity/). The behaviour, the register map, the clock crossings and
+-- VHDL port of rtl/eth_mac_sys_10g.v. See docs/vhdl_port.md for proof status.
+-- The behaviour, the register map, the clock crossings and
 -- their reset rules are described in the header of rtl/eth_mac_sys_10g.v
 -- and in docs/registers.md; this file follows it statement for statement.
 -- MAC_ADDR_AT_RESET and IP_ADDR_AT_RESET are std_logic_vector generics (48

@@ -89,9 +89,10 @@ This project does not yet maintain long-lived release branches.
   `tx_csum_off64`, `tx_csum_off64_small`, `eth_mac_sys_10g_csum`.
 - VHDL-93 port of the 10G MAC system and the 10GBASE-R PCS
   (`rtl/eth_mac_sys_10g_vhdl.f`, tops `eth_mac_sys_10g` and `pcs10gbr`):
-  every module, and the system flattened, proven equivalent to its Verilog
-  (`sim/parity/`), and the 10G cocotb suites run on both languages. The
-  station and IP address reset values are `std_logic_vector` generics.
+  the reusable 10G cocotb suites run on both languages. Strict formal parity
+  remains open for the flattened MAC system, its loopback harness, and the
+  updated TX checksum inserter (`sim/parity/`). The station and IP address
+  reset values are `std_logic_vector` generics.
   The ZCU106 10G board logic stays Verilog.
 - Automatic PAUSE (`PAUSE_CTRL[2]` auto_en): when the RX FIFO between the
   MAC and `m_axis` fills to PAUSE_XOFF (`0x9C`), the MAC sends a PAUSE frame

@@ -4,14 +4,14 @@
 # rtl/vhdl/eth_mac_sys_10g.vhd, flattened with every submodule.
 # Run (needs ghdl + yosys): python <translateHDL>/scripts/parity.py sim/parity/eth_mac_sys_10g/parity.yml --strict
 #
-# Every submodule is proven on its own in its sim/parity/<module>/ directory.
-# This proof covers eth_mac_sys_10g's own logic (crossing resets, TX gating
+# Submodule manifests and proof status are in sim/parity/ and docs/vhdl_port.md.
+# This manifest checks eth_mac_sys_10g's own logic (crossing resets, TX gating
 # and dump, the PAUSE/data arbiter, TX stats, the RX configuration crossing,
-# the checksum delay line, the address filter, the RX close beat, counters,
-# CSRs) in composition with the real submodules, no stand-ins.
+# the checksum delay line, the address filter, RX beat hold and close,
+# counters, CSRs) in composition with the real submodules.
 # The frame FIFOs are cut to a few words (memory_map turns them into flops):
-# TX_FIFO_ADDR_WIDTH 4 where the TX checksum inserter is built (its metadata
-# FIFO is BUF_ADDR_WIDTH - 3 deep), 2 elsewhere; RX_FIFO_ADDR_WIDTH 2 or 3.
+# TX_FIFO_ADDR_WIDTH 4 where the TX checksum inserter is built (two metadata
+# slots with the derived width), 2 elsewhere; RX_FIFO_ADDR_WIDTH 2 or 3.
 # The register map and the arithmetic are parametric in both widths.
 # MAC_ADDR_AT_RESET and IP_ADDR_AT_RESET are vectors (std_logic_vector
 # generics in VHDL) and run at their defaults.

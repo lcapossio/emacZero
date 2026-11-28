@@ -7,18 +7,19 @@ parity ladder, whose main evidence is a formal sequential-equivalence proof
 (Yosys `equiv_induct`).
 
 Status: all 20 modules of `rtl/eth_mac_sys.f` are ported, on `feat/vhdl-port`.
-Every proof is against the Verilog of v0.2.0 (23d39e8). So are the `rtl/net/`
+The 1G core proofs use the Verilog of v0.2.0 (23d39e8). The `rtl/net/`
 L3 add-ons except `net_rx`, and the board modules of the Arty A7 and ZCU106
-designs except `arty_tx_arbiter`, `arty_a7_top` and `zcu106_eth_demo` (see
-[L3 and board modules](#l3-and-board-modules)). The 10G MAC system and the
-10GBASE-R PCS (`rtl/eth_mac_sys_10g.f`) are ported in full (see
-[10G modules](#10g-modules)); the ZCU106 10G board logic is not.
+designs except `arty_tx_arbiter`, `arty_a7_top` and `zcu106_eth_demo` are
+also ported (see [L3 and board modules](#l3-and-board-modules)). The
+10G MAC system and 10GBASE-R PCS have a complete VHDL port (see
+[10G modules](#10g-modules)). The ZCU106 10G board logic uses Verilog.
 
 ## Status
 
-Every module passes L0 (interface), L1 (lint) and L2 (formal equivalence)
-with `--strict`, and L4 (synthesised cell count within the listed tolerance)
-wherever it is enabled. Parameters not listed are the Verilog defaults.
+The 1G core modules in this table pass L0 (interface), L1 (lint) and L2
+(formal equivalence) with `--strict`. They pass L4 (synthesised cell count
+within the listed tolerance) wherever it is enabled. Omitted parameters
+use the Verilog defaults.
 
 | Module | Proven configs (L2) | L4 tol. |
 | --- | --- | --- |
@@ -64,10 +65,10 @@ XPM simulation models, each against its Verilog original.
 ## 10G modules
 
 `rtl/eth_mac_sys_10g_vhdl.f` lists them in analysis order (tops
-`eth_mac_sys_10g` and `pcs10gbr`; no target package needed). Same ladder,
-same `--strict`:
+`eth_mac_sys_10g` and `pcs10gbr`; no target package needed). The 10G
+manifests use the 10G Verilog in this tree and run with `--strict`.
 
-| Module | Proven configs (L2) | L4 tol. |
+| Module | L2 status and configurations | L4 tol. |
 | --- | --- | --- |
 | `crc32_d64` | default | 10% |
 | `pcs10gbr` | flattened with its seven submodules; BER_TIMER_CYCLES default (20142), 4 and 65536 | 40% |
@@ -75,19 +76,19 @@ same `--strict`:
 | `eth_rs_10g` | default | 10% |
 | `axis_async_frame_fifo` | DATA_WIDTH/ADDR_WIDTH 3/2 and 2/3 in both drop modes, 1/1 (production sizes: L4 only) | 10% |
 | `csum_calc64` | TAG_W 2 and 1 | 10% |
-| `tx_csum_off64` | BUF_ADDR_WIDTH 4 with META_ADDR_WIDTH 1, 2 and derived, BUF_ADDR_WIDTH 5 (production sizes: L4 only) | 10% |
+| `tx_csum_off64` | Updated RTL awaiting strict parity. BUF_ADDR_WIDTH 4 with META_ADDR_WIDTH 1, 2 and derived, and BUF_ADDR_WIDTH 5 passed before the metadata change. BUF_ADDR_WIDTH 3 exercises the new single-entry configuration. | 10% |
 | `eth_mac_10g_tx` | default | 10% |
 | `eth_mac_10g_rx` | default, MAX_FRAME_STD/JUMBO 16378/16382 and 1518/1000 | 10% |
 | `eth_pause_10g` | default, LEVEL_W/LEVEL_MAX of RX FIFO address widths 11, 12 and 3, LEVEL_W 17 with a LEVEL_MAX that truncates | 10% |
-| `eth_mac_sys_10g` | flattened, no stand-ins; frame FIFOs cut to 4 to 16 words; defaults, hash filter with TX/RX and jumbo enabled at reset, checksum offload both ways | 10% |
+| `eth_mac_sys_10g` | Open. The flattened manifest uses the real submodules and frame FIFOs cut to 4 to 16 words. It exercises the default features, hash filtering with TX/RX and jumbo enabled at reset, and checksum offload in both directions. | 10% |
 
 The PCS's wider L4 tolerance is the same `case` lowering as above, in the
 encoder's and decoder's control code tables; flop counts match.
 `MAC_ADDR_AT_RESET` and `IP_ADDR_AT_RESET` are `std_logic_vector` generics
-(48 and 32 bits do not fit a VHDL integer) and are proven at their defaults.
-The cocotb harnesses of the 10G suites have their own proofs
-(`sim/parity/harness_h_eth_rs_10g`, `harness_h_eth_mac_10g_tx_loop`,
-`harness_h_eth_mac_10g_loop`, `harness_h_eth_mac_sys_10g_loop`).
+(48 and 32 bits do not fit a VHDL integer). The system manifest uses their
+default values. L2 passed for `h_eth_rs_10g`, `h_eth_mac_10g_tx_loop`, and
+`h_eth_mac_10g_loop`. The flattened `h_eth_mac_sys_10g_loop` proof remains
+open. Both open flattened manifests run in strict parity CI.
 
 ## L3 and board modules
 
@@ -361,16 +362,15 @@ that workflow. Bump them there, and rerun everything when you do.
 The VHDL is also simulated at production sizes, which the proofs do not use
 (full-depth FIFOs and the 4096x9 `mii_if` RX frame RAM, MAX_FRAME up to 9018):
 
-- **cocotb** (`sim/cocotb/`, phases 2 and 2b of `build_and_test.py`): every
-  suite runs on both languages, the Verilog under Icarus and the VHDL under
-  GHDL (`python sim/cocotb/run.py --hdl both`). The 53 suites include a port of
-  each of the 44 core Verilog testbenches, with the same DUT, parameters,
-  timing and checks, so both languages pass exactly the same tests. All 106
-  runs pass. Benches with several DUT instances use small wiring harnesses
-  (`sim/cocotb/hdl/`), each proven equivalent across the two languages
-  (`sim/parity/harness_*`). The ports never write a signal inside the design:
-  GHDL keeps a value written through its VPI for good. The two benches that
-  force internals are ported without the force:
+- **cocotb** (`sim/cocotb/`, phases 2 and 2b of `build_and_test.py`):
+  the 1G regression ran 53 suites in Icarus (Verilog) and GHDL (VHDL).
+  All 106 runs passed. The suites include ports of the 44 core Verilog
+  testbenches with the same DUT, parameters, timing and checks. The 1G
+  benches with several DUT instances use wiring harnesses
+  (`sim/cocotb/hdl/`) with equivalence proofs (`sim/parity/harness_*`).
+  The ports avoid writing internal signals because GHDL retains values
+  written through VPI. Two benches replace internal forcing with external
+  stimulus or smaller parameters:
   - `ETH-STATS` forces a counter to test saturation. Its port builds
     `eth_stats` with `STAT_CNT_W=3` and counts up to the maximum.
   - `RGMII-LOOPBACK` forces `gmii_cdc`'s RX inputs. Its port loops the TX

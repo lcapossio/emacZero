@@ -3,8 +3,7 @@
 -- =============================================================================
 -- tx_csum_off64.vhd - TX checksum offload for 64-bit streams: IPv4 header,
 -- TCP, UDP, ICMP, ICMPv6
--- VHDL port of rtl/tx_csum_off64.v (formally proven equivalent; see
--- sim/parity/).
+-- VHDL port of rtl/tx_csum_off64.v. See docs/vhdl_port.md for proof status.
 -- =============================================================================
 -- Inline AXI4-Stream stage ahead of the 10G MAC's TX FIFO (eth_mac_sys_10g,
 -- TX_CSUM_OFFLOAD=1); the 10G counterpart of tx_csum_off. For each frame
