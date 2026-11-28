@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Leonardo Capossio - bard0 design
+# translateHDL parity manifest: rtl/csum_calc64.v (golden) vs rtl/vhdl/csum_calc64.vhd.
+# Run (needs ghdl + yosys): python <translateHDL>/scripts/parity.py sim/parity/csum_calc64/parity.yml --strict
+# No memories, so the proof runs at the production widths: the 15-bit end
+# positions (l3e, l4e, flen) and the 11-bit beat index are full width, and a
+# closed induction covers every value of them, a datagram ending at byte
+# 16384 included. Proven at the tag widths the two users take: 2
+# (tx_csum_off64, the default) and 1 (eth_mac_sys_10g's RX check).
+version: 1
+name: csum_calc64_parity
+description: csum_calc64 Verilog golden vs VHDL port
+
+golden:
+  language: verilog
+  top: csum_calc64
+  sources: [../../../rtl/csum_calc64.v]
+
+candidate:
+  language: vhdl
+  std: "93"
+  top: csum_calc64
+  sources: [../../../rtl/vhdl/csum_calc64.vhd]
+
+interface:
+  top: csum_calc64
+
+formal:
+  enabled: true
+  engine: yosys
+  induct_depth: 20
+  bounded_depth: 30
+  modules:
+    - name: csum_calc64
+      param_sets:
+        - {}
+        - {TAG_W: 1}
+
+synth:
+  enabled: true
+  tolerance_pct: 10.0

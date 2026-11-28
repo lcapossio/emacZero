@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Leonardo Capossio - bard0 design
+# translateHDL parity manifest: cocotb harness
+# sim/cocotb/hdl/h_eth_mac_10g_tx_loop.v (golden) vs h_eth_mac_10g_tx_loop.vhd,
+# flattened with eth_mac_10g_tx and the PCS.
+# Run (needs ghdl + yosys): python <translateHDL>/scripts/parity.py sim/parity/harness_h_eth_mac_10g_tx_loop/parity.yml --strict
+#
+# The harness backs the eth_mac_10g_tx_loop suite. eth_mac_10g_tx and
+# pcs10gbr are proven on their own in their sim/parity/ directories; this
+# proof covers the harness wiring and the serial loopback with its bit
+# offset. Configs: OFFSET 29 (the suite's), 0 and 63 (the slice ends);
+# BER_TIMER_CYCLES at the harness default and 4. L4 runs at the default;
+# its tolerance is pcs10gbr's (see sim/parity/pcs10gbr).
+version: 1
+name: harness_h_eth_mac_10g_tx_loop_parity
+description: h_eth_mac_10g_tx_loop cocotb harness, Verilog golden vs VHDL (flattened)
+
+golden:
+  language: verilog
+  top: h_eth_mac_10g_tx_loop
+  sources:
+    - ../../../rtl/crc32_d64.v
+    - ../../../rtl/eth_mac_10g_tx.v
+    - ../../../rtl/pcs10gbr_enc.v
+    - ../../../rtl/pcs10gbr_dec.v
+    - ../../../rtl/pcs10gbr_scrambler.v
+    - ../../../rtl/pcs10gbr_gearbox_tx.v
+    - ../../../rtl/pcs10gbr_gearbox_rx.v
+    - ../../../rtl/pcs10gbr_block_lock.v
+    - ../../../rtl/pcs10gbr_ber_mon.v
+    - ../../../rtl/pcs10gbr.v
+    - ../../cocotb/hdl/h_eth_mac_10g_tx_loop.v
+
+candidate:
+  language: vhdl
+  std: "93"
+  top: h_eth_mac_10g_tx_loop
+  sources:
+    - ../../../rtl/vhdl/crc32_d64.vhd
+    - ../../../rtl/vhdl/eth_mac_10g_tx.vhd
+    - ../../../rtl/vhdl/pcs10gbr_enc.vhd
+    - ../../../rtl/vhdl/pcs10gbr_dec.vhd
+    - ../../../rtl/vhdl/pcs10gbr_scrambler.vhd
+    - ../../../rtl/vhdl/pcs10gbr_gearbox_tx.vhd
+    - ../../../rtl/vhdl/pcs10gbr_gearbox_rx.vhd
+    - ../../../rtl/vhdl/pcs10gbr_block_lock.vhd
+    - ../../../rtl/vhdl/pcs10gbr_ber_mon.vhd
+    - ../../../rtl/vhdl/pcs10gbr.vhd
+    - ../../cocotb/hdl/h_eth_mac_10g_tx_loop.vhd
+
+interface:
+  top: h_eth_mac_10g_tx_loop
+
+formal:
+  enabled: true
+  engine: yosys
+  induct_depth: 20
+  modules:
+    - name: h_eth_mac_10g_tx_loop
+      param_sets:
+        - {}
+        - {OFFSET: 0, BER_TIMER_CYCLES: 4}
+        - {OFFSET: 63, BER_TIMER_CYCLES: 4}
+
+synth:
+  enabled: true
+  tolerance_pct: 40.0
+  param_sets:
+    - {}

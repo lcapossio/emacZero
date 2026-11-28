@@ -28,7 +28,6 @@ SUITES = {
         "toplevel": "csum_calc64",
         "sources": ["rtl/csum_calc64.v"],
         "params": {"TAG_W": 3},
-        "skip_vhdl": "csum_calc64 is Verilog only (10G path)",
     },
 }
 

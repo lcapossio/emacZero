@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Leonardo Capossio - bard0 design
+# translateHDL parity manifest: rtl/eth_rs_10g.v (golden) vs rtl/vhdl/eth_rs_10g.vhd.
+# Run (needs ghdl + yosys): python <translateHDL>/scripts/parity.py sim/parity/eth_rs_10g/parity.yml --strict
+version: 1
+name: eth_rs_10g_parity
+description: eth_rs_10g Verilog golden vs VHDL port
+
+golden:
+  language: verilog
+  top: eth_rs_10g
+  sources: [../../../rtl/eth_rs_10g.v]
+
+candidate:
+  language: vhdl
+  std: "93"
+  top: eth_rs_10g
+  sources: [../../../rtl/vhdl/eth_rs_10g.vhd]
+
+interface:
+  top: eth_rs_10g
+
+formal:
+  enabled: true
+  engine: yosys
+  induct_depth: 20
+  bounded_depth: 30
+  modules:
+    - name: eth_rs_10g
+
+synth:
+  enabled: true
+  tolerance_pct: 10.0

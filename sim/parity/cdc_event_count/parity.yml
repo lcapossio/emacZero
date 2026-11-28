@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Leonardo Capossio - bard0 design
+# translateHDL parity manifest: rtl/cdc_event_count.v (golden) vs rtl/vhdl/cdc_event_count.vhd.
+# Run (needs ghdl + yosys): python <translateHDL>/scripts/parity.py sim/parity/cdc_event_count/parity.yml --strict
+# Proven at the width eth_mac_sys_10g uses (8), at 16, and at the smallest (1)
+# and a short odd one (3) for the Gray loops' edges. Not at the default (32):
+# that equiv_induct ran for over 4 hours without finishing (16 proves in
+# seconds); the logic is the same for every WIDTH, and synthesis (L4) is
+# still compared at 32.
+version: 1
+name: cdc_event_count_parity
+description: cdc_event_count Verilog golden vs VHDL port
+
+golden:
+  language: verilog
+  top: cdc_event_count
+  sources: [../../../rtl/cdc_event_count.v]
+
+candidate:
+  language: vhdl
+  std: "93"
+  top: cdc_event_count
+  sources: [../../../rtl/vhdl/cdc_event_count.vhd]
+
+interface:
+  top: cdc_event_count
+
+formal:
+  enabled: true
+  engine: yosys
+  induct_depth: 12
+  bounded_depth: 20
+  modules:
+    - name: cdc_event_count
+      param_sets:
+        - {WIDTH: 16}
+        - {WIDTH: 8}
+        - {WIDTH: 3}
+        - {WIDTH: 1}
+
+synth:
+  enabled: true
+  tolerance_pct: 10.0
+  param_sets:
+    - {}
+    - {WIDTH: 8}

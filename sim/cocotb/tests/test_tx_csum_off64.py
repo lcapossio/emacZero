@@ -30,14 +30,12 @@ SUITES = {
         "sources": ["rtl/sync_fifo.v", "rtl/csum_calc64.v", "rtl/tx_csum_off64.v"],
         "params": {},
         "env": {"TXCS64_BUF_AW": "11"},
-        "skip_vhdl": "tx_csum_off64 is Verilog only (10G path)",
     },
     "tx_csum_off64_small": {
         "toplevel": "tx_csum_off64",
         "sources": ["rtl/sync_fifo.v", "rtl/csum_calc64.v", "rtl/tx_csum_off64.v"],
         "params": {"BUF_ADDR_WIDTH": 6, "META_ADDR_WIDTH": 2},
         "env": {"TXCS64_BUF_AW": "6"},
-        "skip_vhdl": "tx_csum_off64 is Verilog only (10G path)",
     },
 }
 

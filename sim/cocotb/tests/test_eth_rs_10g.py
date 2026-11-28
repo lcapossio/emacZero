@@ -26,7 +26,6 @@ SUITES = {
     "eth_rs_10g": {
         "toplevel": "h_eth_rs_10g",
         "sources": ["rtl/eth_rs_10g.v", "sim/cocotb/hdl/h_eth_rs_10g.v"],
-        "skip_vhdl": "10G MAC is Verilog only so far",
     },
 }
 

@@ -33,8 +33,9 @@ module tx_csum_off64 #(
     parameter BUF_ADDR_WIDTH  = 11,     // buffer 2**n words
     // frames stored with their metadata, 2**n: by default as many 8-beat
     // (60-byte) frames as the buffer holds, so a long frame on its way out
-    // does not hold off the minimum frames queued behind it
-    parameter META_ADDR_WIDTH = BUF_ADDR_WIDTH - 3
+    // does not hold off the minimum frames queued behind it. Small buffers
+    // still have at least one metadata slot.
+    parameter META_ADDR_WIDTH = (BUF_ADDR_WIDTH > 3) ? BUF_ADDR_WIDTH - 3 : 0
 ) (
     input  wire        clk,
     input  wire        rst_n,
@@ -57,9 +58,10 @@ module tx_csum_off64 #(
 );
 
     localparam MAX_BEATS  = 1 << BUF_ADDR_WIDTH;
-    localparam META_DEPTH = 1 << META_ADDR_WIDTH;
+    localparam META_DEPTH = 32'd1 << META_ADDR_WIDTH;
     localparam CW         = BUF_ADDR_WIDTH + 1;
     localparam MW         = META_ADDR_WIDTH + 1;
+    localparam META_INDEX_W = (META_ADDR_WIDTH == 0) ? 1 : META_ADDR_WIDTH;
 
     // =========================================================================
     // Ingest
@@ -172,12 +174,17 @@ module tx_csum_off64 #(
                                  patch_ok && c_l4_ok, l4_csum, c_l4_pos};
 
     reg  [META_W-1:0] meta_mem [0:META_DEPTH-1];
+    // At depth one, the pointers still toggle to distinguish full from empty.
+    wire [META_INDEX_W-1:0] meta_waddr = (META_ADDR_WIDTH == 0) ?
+                              {META_INDEX_W{1'b0}} : meta_wr[META_INDEX_W-1:0];
+    wire [META_INDEX_W-1:0] meta_raddr = (META_ADDR_WIDTH == 0) ?
+                              {META_INDEX_W{1'b0}} : meta_rd[META_INDEX_W-1:0];
     wire              meta_v = (meta_wr != meta_rd);
     wire              meta_pop;
 
     always @(posedge clk) begin
         if (c_v)
-            meta_mem[meta_wr[MW-2:0]] <= meta_in;
+            meta_mem[meta_waddr] <= meta_in;
     end
 
     always @(posedge clk or negedge rst_n) begin
@@ -193,7 +200,7 @@ module tx_csum_off64 #(
     // =========================================================================
     // Egress: the head frame's words once its metadata is in, patched
     // =========================================================================
-    wire [META_W-1:0] mq = meta_mem[meta_rd[MW-2:0]];
+    wire [META_W-1:0] mq = meta_mem[meta_raddr];
     wire        q_drop     = mq[62];
     wire        q_ip_patch = mq[61];
     wire [15:0] q_ip_csum  = mq[60:45];

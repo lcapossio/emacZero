@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Leonardo Capossio - bard0 design
+# translateHDL parity manifest: rtl/eth_mac_10g_rx.v (golden) vs rtl/vhdl/eth_mac_10g_rx.vhd.
+# Run (needs ghdl + yosys): python <translateHDL>/scripts/parity.py sim/parity/eth_mac_10g_rx/parity.yml --strict
+# Its CRC, crc32_d64 (proven on its own, sim/parity/crc32_d64), is listed on
+# both sides, so the proof covers the whole flattened RX MAC. eth_mac_sys_10g
+# instantiates MAX_FRAME_STD = 1518 and MAX_FRAME_JUMBO = its own parameter
+# (default 9018). Proven at the defaults, at the largest limits the
+# elaboration check allows (16382 / 16378), and at a jumbo limit below the
+# standard one (jumbo_en then changes nothing).
+version: 1
+name: eth_mac_10g_rx_parity
+description: eth_mac_10g_rx Verilog golden vs VHDL port
+
+golden:
+  language: verilog
+  top: eth_mac_10g_rx
+  sources: [../../../rtl/crc32_d64.v, ../../../rtl/eth_mac_10g_rx.v]
+
+candidate:
+  language: vhdl
+  std: "93"
+  top: eth_mac_10g_rx
+  sources: [../../../rtl/vhdl/crc32_d64.vhd, ../../../rtl/vhdl/eth_mac_10g_rx.vhd]
+
+interface:
+  top: eth_mac_10g_rx
+
+formal:
+  enabled: true
+  engine: yosys
+  induct_depth: 20
+  bounded_depth: 30
+  modules:
+    - name: eth_mac_10g_rx
+      param_sets:
+        - {}
+        - {MAX_FRAME_STD: 16378, MAX_FRAME_JUMBO: 16382}
+        - {MAX_FRAME_STD: 1518, MAX_FRAME_JUMBO: 1000}
+
+synth:
+  enabled: true
+  tolerance_pct: 10.0

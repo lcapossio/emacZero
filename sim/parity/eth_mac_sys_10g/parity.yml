@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Leonardo Capossio - bard0 design
+# translateHDL parity manifest: rtl/eth_mac_sys_10g.v (golden) vs
+# rtl/vhdl/eth_mac_sys_10g.vhd, flattened with every submodule.
+# Run (needs ghdl + yosys): python <translateHDL>/scripts/parity.py sim/parity/eth_mac_sys_10g/parity.yml --strict
+#
+# Every submodule is proven on its own in its sim/parity/<module>/ directory.
+# This proof covers eth_mac_sys_10g's own logic (crossing resets, TX gating
+# and dump, the PAUSE/data arbiter, TX stats, the RX configuration crossing,
+# the checksum delay line, the address filter, the RX close beat, counters,
+# CSRs) in composition with the real submodules, no stand-ins.
+# The frame FIFOs are cut to a few words (memory_map turns them into flops):
+# TX_FIFO_ADDR_WIDTH 4 where the TX checksum inserter is built (its metadata
+# FIFO is BUF_ADDR_WIDTH - 3 deep), 2 elsewhere; RX_FIFO_ADDR_WIDTH 2 or 3.
+# The register map and the arithmetic are parametric in both widths.
+# MAC_ADDR_AT_RESET and IP_ADDR_AT_RESET are vectors (std_logic_vector
+# generics in VHDL) and run at their defaults.
+# version.vh here forwards to rtl/version.vh (iverilog include path, L1).
+version: 1
+name: eth_mac_sys_10g_parity
+description: eth_mac_sys_10g Verilog golden vs VHDL port (flattened)
+
+golden:
+  language: verilog
+  top: eth_mac_sys_10g
+  sources:
+    - ../../../rtl/crc32_d64.v
+    - ../../../rtl/async_fifo.v
+    - ../../../rtl/axis_async_frame_fifo.v
+    - ../../../rtl/cdc_event_count.v
+    - ../../../rtl/sync_fifo.v
+    - ../../../rtl/csum_calc64.v
+    - ../../../rtl/tx_csum_off64.v
+    - ../../../rtl/eth_mac_10g_tx.v
+    - ../../../rtl/eth_mac_10g_rx.v
+    - ../../../rtl/eth_rs_10g.v
+    - ../../../rtl/eth_pause_10g.v
+    - ../../../rtl/eth_mac_sys_10g.v
+
+candidate:
+  language: vhdl
+  std: "93"
+  top: eth_mac_sys_10g
+  sources:
+    - ../../../rtl/vhdl/target/emz_target_sim.vhd
+    - ../../../rtl/vhdl/emz_util_pkg.vhd
+    - ../../../rtl/vhdl/emz_version_pkg.vhd
+    - ../../../rtl/vhdl/crc32_d64.vhd
+    - ../../../rtl/vhdl/async_fifo.vhd
+    - ../../../rtl/vhdl/axis_async_frame_fifo.vhd
+    - ../../../rtl/vhdl/cdc_event_count.vhd
+    - ../../../rtl/vhdl/sync_fifo.vhd
+    - ../../../rtl/vhdl/csum_calc64.vhd
+    - ../../../rtl/vhdl/tx_csum_off64.vhd
+    - ../../../rtl/vhdl/eth_mac_10g_tx.vhd
+    - ../../../rtl/vhdl/eth_mac_10g_rx.vhd
+    - ../../../rtl/vhdl/eth_rs_10g.vhd
+    - ../../../rtl/vhdl/eth_pause_10g.vhd
+    - ../../../rtl/vhdl/eth_mac_sys_10g.vhd
+
+interface:
+  top: eth_mac_sys_10g
+
+formal:
+  enabled: true
+  engine: yosys
+  induct_depth: 20
+  modules:
+    - name: eth_mac_sys_10g
+      param_sets:
+        - {TX_FIFO_ADDR_WIDTH: 2, RX_FIFO_ADDR_WIDTH: 2}
+        # hash filter, enabled and jumbo at reset (board designs with no CPU)
+        - {TX_FIFO_ADDR_WIDTH: 2, RX_FIFO_ADDR_WIDTH: 3, MCAST_HASH_FILTER: 1,
+           TXRX_EN_AT_RESET: 1, JUMBO_AT_RESET: 1, MAX_FRAME_JUMBO: 1600}
+        # checksum offload both ways
+        - {TX_FIFO_ADDR_WIDTH: 4, RX_FIFO_ADDR_WIDTH: 2, TX_CSUM_OFFLOAD: 1,
+           RX_CSUM_OFFLOAD: 1}
+
+synth:
+  enabled: true
+  tolerance_pct: 10.0
+  param_sets:
+    - {}
+    - {MCAST_HASH_FILTER: 1, TX_CSUM_OFFLOAD: 1, RX_CSUM_OFFLOAD: 1}

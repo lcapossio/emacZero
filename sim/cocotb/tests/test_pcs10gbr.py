@@ -29,13 +29,11 @@ SUITES = {
         "toplevel": "pcs10gbr_enc",
         "sources": ["rtl/pcs10gbr_enc.v"],
         "params": {},
-        "skip_vhdl": "10GBASE-R PCS is Verilog only for now",
     },
     "pcs10gbr_dec": {
         "toplevel": "pcs10gbr_dec",
         "sources": ["rtl/pcs10gbr_dec.v"],
         "params": {},
-        "skip_vhdl": "10GBASE-R PCS is Verilog only for now",
     },
     "pcs10gbr": {
         "toplevel": "pcs10gbr",
@@ -44,7 +42,6 @@ SUITES = {
                     "rtl/pcs10gbr_gearbox_rx.v", "rtl/pcs10gbr_block_lock.v",
                     "rtl/pcs10gbr_ber_mon.v", "rtl/pcs10gbr.v"],
         "params": {"BER_TIMER_CYCLES": 4000},
-        "skip_vhdl": "10GBASE-R PCS is Verilog only for now",
     },
 }
 

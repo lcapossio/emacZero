@@ -23,7 +23,7 @@ This project does not yet maintain long-lived release branches.
   character, frame cut short, or unqualified start) for the PCS's XGMII. On
   the ZCU106 (MAC mode of the bring-up design, near-end PMA loopback) they
   carry 64-byte frames at the full 14.88 Mpps and 1514 to 9000-byte frames
-  at line rate with every frame checked. Verilog only.
+  at line rate with every frame checked.
 - 10G MAC system `rtl/eth_mac_sys_10g.v` (filelist `rtl/eth_mac_sys_10g.f`):
   64-bit AXI4-Stream in an application clock domain (200 MHz for line rate)
   to and from the PCS's XGMII, through store-and-forward frame FIFOs
@@ -36,7 +36,7 @@ This project does not yet maintain long-lived release branches.
   A transceiver TX or RX reset resets that direction's FIFO on both sides,
   so no stale FIFO memory is read after it; the AXIS ports stay well formed
   through it. The ZCU106 10G design's MAC mode now runs through it, with
-  its CSRs reached over the fcapz EIO. Verilog only.
+  its CSRs reached over the fcapz EIO.
 - ZCU106 10G design on two ports: SFP0 and SFP1 share QPLL0, each with its
   own channel, reset sequencer, PCS, MAC system, test traffic and EIO block;
   `sfp10g_test.py dual` runs MAC-mode traffic both ways over a fibre between
@@ -87,6 +87,12 @@ This project does not yet maintain long-lived release branches.
   ZCU106 10G design builds both, with a checksum test mode (EIO `ctrl[53]`,
   `sfp10g_test.py mac --csum`). cocotb suites `csum_calc64`,
   `tx_csum_off64`, `tx_csum_off64_small`, `eth_mac_sys_10g_csum`.
+- VHDL-93 port of the 10G MAC system and the 10GBASE-R PCS
+  (`rtl/eth_mac_sys_10g_vhdl.f`, tops `eth_mac_sys_10g` and `pcs10gbr`):
+  every module, and the system flattened, proven equivalent to its Verilog
+  (`sim/parity/`), and the 10G cocotb suites run on both languages. The
+  station and IP address reset values are `std_logic_vector` generics.
+  The ZCU106 10G board logic stays Verilog.
 - Automatic PAUSE (`PAUSE_CTRL[2]` auto_en): when the RX FIFO between the
   MAC and `m_axis` fills to PAUSE_XOFF (`0x9C`), the MAC sends a PAUSE frame
   with `PAUSE_QUANTA`, repeats it every PAUSE_REFRESH (`0xA4`) quanta while

@@ -473,9 +473,10 @@ next.
 A transceiver reset (`xgmii_tx_rst_n` or `xgmii_rx_rst_n`) resets that
 direction's FIFO on both sides and loses the frames in it; the registers
 and counters keep their values. While the TX side is held in reset,
-`s_axis` beats are taken and thrown away (each frame counts in TX_DROP). An
-RX frame part-way out on `m_axis` when the reset comes is ended with one
-extra beat carrying `tlast` and `tuser`.
+`s_axis` beats are taken and thrown away (each frame counts in TX_DROP).
+On RX, a beat already waiting on `m_axis` stays stable until it transfers.
+If a frame remains open, the MAC closes it with an extra beat carrying
+`tlast` and `tuser`.
 
 Link fault (IEEE 802.3 clause 46, `rtl/eth_rs_10g.v`): four local or remote
 fault sequences of one type on the received XGMII, each fewer than 128

@@ -60,14 +60,12 @@ SUITES = {
         "sources": ["rtl/axis_async_frame_fifo.v"],
         "params": {"DATA_WIDTH": 16, "ADDR_WIDTH": 5, "DROP_WHEN_FULL": 1},
         "env": {"FIFO_MODE": "drop"},
-        "skip_vhdl": "10G MAC is Verilog only so far",
     },
     "axis_async_frame_fifo_bp": {
         "toplevel": "axis_async_frame_fifo",
         "sources": ["rtl/axis_async_frame_fifo.v"],
         "params": {"DATA_WIDTH": 16, "ADDR_WIDTH": 5, "DROP_WHEN_FULL": 0},
         "env": {"FIFO_MODE": "bp"},
-        "skip_vhdl": "10G MAC is Verilog only so far",
     },
     "eth_mac_sys_10g_loop": {
         "toplevel": "h_eth_mac_sys_10g_loop",
@@ -81,7 +79,6 @@ SUITES = {
                     "rtl/pcs10gbr_gearbox_rx.v", "rtl/pcs10gbr_block_lock.v",
                     "rtl/pcs10gbr_ber_mon.v", "rtl/pcs10gbr.v",
                     "sim/cocotb/hdl/h_eth_mac_sys_10g_loop.v"],
-        "skip_vhdl": "10G MAC is Verilog only so far",
     },
     "eth_mac_sys_10g_csum": {
         "toplevel": "h_eth_mac_sys_10g_loop",
@@ -97,7 +94,6 @@ SUITES = {
                     "sim/cocotb/hdl/h_eth_mac_sys_10g_loop.v"],
         "params": {"TX_CSUM_OFFLOAD": 1, "RX_CSUM_OFFLOAD": 1},
         "env": {"SYS10G_CSUM": "1"},
-        "skip_vhdl": "10G MAC is Verilog only so far",
     },
 }
 
@@ -369,7 +365,7 @@ class SysBench:
         self.ready_p = 1.0
         self.tasks = []
 
-    async def start(self):
+    async def start(self, *, with_sink=True):
         d = self.dut
         for s in (d.s_axi_awvalid, d.s_axi_wvalid, d.s_axi_bready,
                   d.s_axi_arvalid, d.s_axi_rready, d.s_axis_tvalid,
@@ -391,7 +387,8 @@ class SysBench:
         await ClockCycles(d.gt_clk, 5)
         d.rst_n.value = 1
         d.gt_rst_n.value = 1
-        self.tasks.append(cocotb.start_soon(self.sink()))
+        if with_sink:
+            self.tasks.append(cocotb.start_soon(self.sink()))
         await self.wait_lock()
         await ClockCycles(d.clk, 20)
 
@@ -427,14 +424,16 @@ class SysBench:
         d.s_axi_awvalid.value = 1
         d.s_axi_wvalid.value = 1
         d.s_axi_bready.value = 1
-        while True:
+        aw_done = w_done = False
+        while not (aw_done and w_done):
             await ReadOnly()
-            ok = int(d.s_axi_awready.value)
+            aw_done = aw_done or bool(d.s_axi_awready.value)
+            w_done = w_done or bool(d.s_axi_wready.value)
             await FallingEdge(d.clk)
-            if ok:
-                break
-        d.s_axi_awvalid.value = 0
-        d.s_axi_wvalid.value = 0
+            if aw_done:
+                d.s_axi_awvalid.value = 0
+            if w_done:
+                d.s_axi_wvalid.value = 0
         while True:
             await ReadOnly()
             ok = int(d.s_axi_bvalid.value)
@@ -574,6 +573,48 @@ async def sys_csr(dut):
     assert await tb.read(R_MAC_HI) == 0x1234
     st = await tb.read(R_STATUS)
     assert st & 1, "STATUS block lock"
+    tb.stop()
+
+
+@cocotb.test(timeout_time=100_000, timeout_unit="ns")
+async def sys_csr_split_write(dut):
+    """Address and data transfer in either order, with a stalled response."""
+    if not is_sys(dut):
+        return
+    tb = SysBench(dut)
+    await tb.start()
+    for order, data, strb, expect in (
+        (("aw", "w"), 0xA5A5_5A5A, 0xF, 0xA5A5_5A5A),
+        (("w", "aw"), 0x1122_3344, 0x5, 0xA522_5A44),
+    ):
+        await FallingEdge(dut.clk)
+        dut.s_axi_awaddr.value = R_SCRATCH
+        dut.s_axi_wdata.value = data
+        dut.s_axi_wstrb.value = strb
+        for channel in order:
+            valid = getattr(dut, f"s_axi_{channel}valid")
+            ready = getattr(dut, f"s_axi_{channel}ready")
+            valid.value = 1
+            await ReadOnly()
+            assert int(ready.value), f"{channel} could not transfer independently"
+            assert not int(dut.s_axi_bvalid.value), "response before both transfers"
+            await FallingEdge(dut.clk)
+            valid.value = 0
+            if channel == "aw":
+                dut.s_axi_awaddr.value = R_VERSION
+            else:
+                dut.s_axi_wdata.value = 0
+                dut.s_axi_wstrb.value = 0
+            await ClockCycles(dut.clk, 4)
+            await FallingEdge(dut.clk)
+        for _ in range(3):
+            await ReadOnly()
+            assert int(dut.s_axi_bvalid.value) and not int(dut.s_axi_bresp.value)
+            await FallingEdge(dut.clk)
+        dut.s_axi_bready.value = 1
+        await FallingEdge(dut.clk)
+        dut.s_axi_bready.value = 0
+        assert await tb.read(R_SCRATCH) == expect
     tb.stop()
 
 
@@ -722,19 +763,69 @@ async def sys_rx_backpressure(dut):
 
 @cocotb.test()
 async def sys_tx_oversize(dut):
-    """A frame longer than the TX FIFO is dropped; the next ones go out."""
+    """Drop a frame beyond FIFO capacity and count a full-FIFO frame exactly."""
     if not is_sys(dut):
         return
     tb = SysBench(dut, seed=5)
     await tb.start()
     await tb.setup(C_TX | C_RX | C_JUMBO)
-    big = make_frame(tb.rng, 2048 * 8 + 100)
+    full = make_frame(tb.rng, 2048 * 8)
+    big = make_frame(tb.rng, len(full) + 100)
     after = [make_frame(tb.rng, 64 + i, seq=i) for i in range(5)]
-    await tb.send([big] + after)
+    await tb.send([big, full] + after)
     await tb.wait_frames(5)
     assert [g[0] for g in tb.got] == after
     c = await tb.counters()
-    assert c[R_TX_DROP] == 1 and c[R_TX_FRAMES] == 5
+    assert c[R_TX_DROP] == 1 and c[R_TX_FRAMES] == 6
+    assert c[R_TX_BYTES] == wire_len(full) + sum(map(wire_len, after))
+    tb.stop()
+
+
+@cocotb.test(timeout_time=100_000, timeout_unit="ns")
+async def sys_rx_reset_stalled(dut):
+    """An RX-only reset preserves the exposed data beat or end of frame."""
+    if not is_sys(dut):
+        return
+    tb = SysBench(dut, seed=128)
+    await tb.start(with_sink=False)
+    await tb.setup()
+
+    def beat():
+        return tuple(int(sig.value) for sig in
+                     (dut.m_axis_tvalid, dut.m_axis_tdata, dut.m_axis_tkeep,
+                      dut.m_axis_tlast, dut.m_axis_tuser))
+
+    for hold_last in (False, True):
+        await tb.send([make_frame(tb.rng, 60)])
+        await ClockCycles(dut.clk, 200)
+        await FallingEdge(dut.clk)
+        if hold_last:
+            dut.m_axis_tready.value = 1
+            for _ in range(7):
+                await ReadOnly()
+                assert beat()[0] and not beat()[3]
+                await FallingEdge(dut.clk)
+            dut.m_axis_tready.value = 0
+        await ReadOnly()
+        before = beat()
+        assert before[0] and before[3] == hold_last and not before[4]
+        for _ in range(1 if hold_last else 2):
+            await tb.side_reset(dut.rx_rst_n)
+            await ReadOnly()
+            assert beat() == before, "the stalled beat changed during RX reset"
+        await FallingEdge(dut.clk)
+        dut.m_axis_tready.value = 1
+        await ReadOnly()
+        assert beat() == before
+        await FallingEdge(dut.clk)
+        await ReadOnly()
+        if not hold_last:
+            assert beat() == (1, 0, 1, 1, 1), "missing error terminator"
+            await FallingEdge(dut.clk)
+            await ReadOnly()
+        assert not int(dut.m_axis_tvalid.value), "extra beat after the frame ended"
+        await FallingEdge(dut.clk)
+        dut.m_axis_tready.value = 0
     tb.stop()
 
 

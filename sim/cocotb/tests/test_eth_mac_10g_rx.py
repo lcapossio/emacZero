@@ -22,7 +22,6 @@ SUITES = {
     "eth_mac_10g_rx": {
         "toplevel": "eth_mac_10g_rx",
         "sources": ["rtl/crc32_d64.v", "rtl/eth_mac_10g_rx.v"],
-        "skip_vhdl": "10G MAC is Verilog only so far",
     },
 }
 

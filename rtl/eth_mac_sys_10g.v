@@ -143,8 +143,9 @@
 //   - TX: while the crossing is in reset, s_axis beats are taken and thrown
 //     away, and so is the rest of a frame part-way written when it began;
 //     each such frame counts in TX_DROP.
-//   - RX: a frame part-way read (or a first beat waiting) when it begins is
-//     closed with one extra beat: tlast, tuser, tkeep 8'h01, data 0.
+//   - RX: a beat already waiting at the AXIS port is held through its
+//     handshake. A frame still open after that beat (or after a beat already
+//     taken) is closed with an extra beat: tlast, tuser, tkeep 8'h01, data 0.
 // CTRL, the station address and the hash table reach the
 // transceiver domains through two-flop synchronizers: they are meant to be
 // set while the link is idle (a frame received while they change may be
@@ -308,7 +309,8 @@ module eth_mac_sys_10g #(
     wire txl_arst_n = rst_n && xgmii_tx_rst_n;
     wire rxl_arst_n = rst_n && xgmii_rx_rst_n;
     (* ASYNC_REG = "TRUE" *) reg       txa_c, rxa_c;
-    (* ASYNC_REG = "TRUE" *) reg [1:0] txa_s, rxa_s;
+    (* ASYNC_REG = "TRUE" *) reg [1:0] txa_s;
+    (* ASYNC_REG = "TRUE" *) reg [2:0] rxa_s;
     always @(posedge clk or negedge txl_arst_n)
         if (!txl_arst_n) txa_c <= 1'b0; else txa_c <= 1'b1;
     always @(posedge clk or negedge rxl_arst_n)
@@ -316,15 +318,17 @@ module eth_mac_sys_10g #(
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             txa_s <= 2'b00;
-            rxa_s <= 2'b00;
+            rxa_s <= 3'b000;
         end else begin
             txa_s <= {txa_s[0], txa_c};
-            rxa_s <= {rxa_s[0], rxa_c};
+            rxa_s <= {rxa_s[1:0], rxa_c};
         end
     end
     wire a_tx_rst_n = txa_s[1];     // TX crossing, clk side
-    wire a_rx_rst_n = rxa_s[1];     // RX crossing, clk side
-    wire a_rx_fall  = rxa_s[1] && !rxa_s[0];    // a_rx_rst_n falls next edge
+    wire a_rx_rst_n = rxa_s[2];     // RX crossing, clk side
+    // Save the exposed RX beat using the second synchronizer stage,
+    // one edge before the third stage resets the FIFO.
+    wire a_rx_fall  = rxa_s[2] && !rxa_s[1];
 
     (* ASYNC_REG = "TRUE" *) reg [2:0] txt_s;
     (* ASYNC_REG = "TRUE" *) reg [2:0] rxt_s;
@@ -535,37 +539,41 @@ module eth_mac_sys_10g #(
         end
     endfunction
 
-    reg  [13:0] tx_acc;
-    reg         tx_err_acc;
-    reg         txs_wr;
-    reg  [14:0] txs_data;           // {err, len}
-    wire [13:0] tx_len_n  = tx_acc + {10'd0, ones8(a_data[71:64])};
+    // The FIFO can hold 2**TX_FIFO_ADDR_WIDTH full beats. Allow for their
+    // wire length including FCS, and at least 64 bytes for a padded frame.
+    localparam TX_LEN_W = (TX_FIFO_ADDR_WIDTH < 3) ? 7 : TX_FIFO_ADDR_WIDTH + 4;
+    localparam [TX_LEN_W-1:0] TX_MIN_LEN = 60, TX_FCS_LEN = 4;
+    reg  [TX_LEN_W-1:0] tx_acc;
+    reg                tx_err_acc;
+    reg                txs_wr;
+    reg  [TX_LEN_W:0]   txs_data;    // {err, len}
+    wire [TX_LEN_W-1:0] tx_len_n = tx_acc + {{(TX_LEN_W-4){1'b0}}, ones8(a_data[71:64])};
     always @(posedge xgmii_tx_clk or negedge t_tx_rst_n) begin
         if (!t_tx_rst_n) begin
-            tx_acc     <= 14'd0;
+            tx_acc     <= {TX_LEN_W{1'b0}};
             tx_err_acc <= 1'b0;
             txs_wr     <= 1'b0;
-            txs_data   <= 15'd0;
+            txs_data   <= {(TX_LEN_W+1){1'b0}};
         end else begin
             txs_wr <= 1'b0;
             if (tx_beat) begin
                 if (a_last) begin
-                    tx_acc     <= 14'd0;
+                    tx_acc     <= {TX_LEN_W{1'b0}};
                     tx_err_acc <= 1'b0;
                     txs_wr     <= 1'b1;
                     txs_data   <= {tx_err_acc || a_data[72],
-                                   ((tx_len_n < 14'd60) ? 14'd60 : tx_len_n) + 14'd4};
+                                   ((tx_len_n < TX_MIN_LEN) ? TX_MIN_LEN : tx_len_n) + TX_FCS_LEN};
                 end else begin
-                    tx_acc     <= (tx_len_n > 14'h3FF7) ? 14'h3FF7 : tx_len_n;
+                    tx_acc     <= tx_len_n;
                     tx_err_acc <= tx_err_acc || a_data[72];
                 end
             end
         end
     end
 
-    wire [14:0] txs_q;
+    wire [TX_LEN_W:0] txs_q;
     wire        txs_empty;
-    async_fifo #(.DATA_WIDTH(15), .ADDR_WIDTH(4), .RAM_STYLE("DISTRIBUTED")) u_tx_stat (
+    async_fifo #(.DATA_WIDTH(TX_LEN_W+1), .ADDR_WIDTH(4), .RAM_STYLE("DISTRIBUTED")) u_tx_stat (
         .wr_clk (xgmii_tx_clk), .wr_rst_n (t_tx_rst_n),
         .wr_data (txs_data), .wr_en (txs_wr), .wr_full (),
         .rd_clk (clk), .rd_rst_n (a_tx_rst_n),
@@ -766,27 +774,40 @@ module eth_mac_sys_10g #(
         .m_ready           (rxf_m_ready)
     );
 
-    // RX output: a frame part-way read when the crossing resets is closed
-    // with one beat of tlast and tuser (see header)
-    reg  rx_omid, rx_close;
+    // RX output: keep a stalled beat when the crossing resets, then mark
+    // the end of an interrupted frame. A pending beat or terminator takes
+    // priority over any new frame from the restarted FIFO.
+    reg  rx_omid, rx_held, rx_close;
+    reg  [73:0] rx_hold_data;       // {last, user, keep, data}
+    wire [73:0] rx_word = rx_held ? rx_hold_data :
+                         rx_close ? {2'b11, 8'h01, 64'd0} :
+                                    {rxf_m_last, rxf_m_data};
+    wire rx_abort = a_rx_fall && !rx_held && !rx_close;
+    wire rx_save  = rx_abort && rxf_m_valid && !m_axis_tready;
     wire rx_otake = m_axis_tvalid && m_axis_tready;
-    assign m_axis_tvalid = rx_close || rxf_m_valid;
-    assign m_axis_tlast  = rx_close || rxf_m_last;
-    assign m_axis_tuser  = rx_close || rxf_m_data[72];
-    assign m_axis_tkeep  = rx_close ? 8'h01 : rxf_m_data[71:64];
-    assign m_axis_tdata  = rx_close ? 64'd0 : rxf_m_data[63:0];
-    assign rxf_m_ready   = m_axis_tready && !rx_close;
+    assign m_axis_tvalid = rx_held || rx_close || rxf_m_valid;
+    assign {m_axis_tlast, m_axis_tuser, m_axis_tkeep, m_axis_tdata} = rx_word;
+    assign rxf_m_ready   = m_axis_tready && !rx_held && !rx_close;
+
+    always @(posedge clk)
+        if (rx_save)
+            rx_hold_data <= {rxf_m_last, rxf_m_data};
+
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             rx_omid  <= 1'b0;
+            rx_held  <= 1'b0;
             rx_close <= 1'b0;
         end else begin
             if (rx_otake)
                 rx_omid <= !m_axis_tlast;
-            if (a_rx_fall)
-                rx_close <= (rx_otake ? !m_axis_tlast : rx_omid) ||
-                            (m_axis_tvalid && !m_axis_tready);
-            else if (rx_close && m_axis_tready)
+            if (rx_save)
+                rx_held <= 1'b1;
+            else if (rx_otake)
+                rx_held <= 1'b0;
+            if (rx_abort)
+                rx_close <= (rx_save || rx_otake) ? !m_axis_tlast : rx_omid;
+            else if (rx_close && !rx_held && rx_otake)
                 rx_close <= 1'b0;
         end
     end
@@ -924,15 +945,41 @@ module eth_mac_sys_10g #(
     // =========================================================================
     // AXI4-Lite
     // =========================================================================
-    wire wr_go = s_axi_awvalid && s_axi_wvalid && !s_axi_bvalid;
-    assign s_axi_awready = wr_go;
-    assign s_axi_wready  = wr_go;
+    reg        aw_pending, w_pending;
+    reg [7:0]  wa;
+    reg [31:0] wdata;
+    reg [3:0]  wstrb;
+    wire wr_go = aw_pending && w_pending;
+    assign s_axi_awready = !aw_pending && !s_axi_bvalid;
+    assign s_axi_wready  = !w_pending && !s_axi_bvalid;
     assign s_axi_bresp   = 2'b00;
     assign s_axi_arready = !s_axi_rvalid;
     assign s_axi_rresp   = 2'b00;
     wire rd_go = s_axi_arvalid && !s_axi_rvalid;
-    wire [7:0] wa = {s_axi_awaddr[7:2], 2'b00};
     wire [7:0] ra = {s_axi_araddr[7:2], 2'b00};
+
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            aw_pending <= 1'b0;
+            w_pending  <= 1'b0;
+            wa         <= 8'd0;
+            wdata      <= 32'd0;
+            wstrb      <= 4'd0;
+        end else if (wr_go) begin
+            aw_pending <= 1'b0;
+            w_pending  <= 1'b0;
+        end else begin
+            if (s_axi_awvalid && s_axi_awready) begin
+                aw_pending <= 1'b1;
+                wa         <= {s_axi_awaddr[7:2], 2'b00};
+            end
+            if (s_axi_wvalid && s_axi_wready) begin
+                w_pending <= 1'b1;
+                wdata     <= s_axi_wdata;
+                wstrb     <= s_axi_wstrb;
+            end
+        end
+    end
 
     function [31:0] wmask;
         input [31:0] old;
@@ -952,11 +999,11 @@ module eth_mac_sys_10g #(
                               (TX_CSUM_OFFLOAD   != 0) ? 1'b1 : 1'b0,
                               (MCAST_HASH_FILTER != 0) ? 1'b1 : 1'b0};
 
-    wire [31:0] wd_mac_hi = wmask({16'd0, mac_addr[47:32]}, s_axi_wdata, s_axi_wstrb);
-    wire [31:0] wd_quanta  = wmask({16'd0, p_quanta},  s_axi_wdata, s_axi_wstrb);
-    wire [31:0] wd_refresh = wmask({16'd0, p_refresh}, s_axi_wdata, s_axi_wstrb);
-    wire [31:0] wd_xoff    = wmask({12'd0, p_xoff},    s_axi_wdata, s_axi_wstrb);
-    wire [31:0] wd_xon     = wmask({12'd0, p_xon},     s_axi_wdata, s_axi_wstrb);
+    wire [31:0] wd_mac_hi = wmask({16'd0, mac_addr[47:32]}, wdata, wstrb);
+    wire [31:0] wd_quanta  = wmask({16'd0, p_quanta},  wdata, wstrb);
+    wire [31:0] wd_refresh = wmask({16'd0, p_refresh}, wdata, wstrb);
+    wire [31:0] wd_xoff    = wmask({12'd0, p_xoff},    wdata, wstrb);
+    wire [31:0] wd_xon     = wmask({12'd0, p_xon},     wdata, wstrb);
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -991,11 +1038,11 @@ module eth_mac_sys_10g #(
         end else begin
             // ---- counting
             if (txs_v) begin
-                if (txs_q[14]) begin
+                if (txs_q[TX_LEN_W]) begin
                     n_tx_err <= n_tx_err + 32'd1;
                 end else begin
                     n_tx_frames <= n_tx_frames + 64'd1;
-                    n_tx_bytes  <= n_tx_bytes + {50'd0, txs_q[13:0]};
+                    n_tx_bytes  <= n_tx_bytes + {{(64-TX_LEN_W){1'b0}}, txs_q[TX_LEN_W-1:0]};
                 end
             end
             if (rxs_v) begin
@@ -1028,19 +1075,19 @@ module eth_mac_sys_10g #(
             if (wr_go) begin
                 s_axi_bvalid <= 1'b1;
                 case (wa)
-                    8'h04: ctrl     <= wmask(ctrl, s_axi_wdata, s_axi_wstrb);
-                    8'h0C: mac_addr[31:0]  <= wmask(mac_addr[31:0], s_axi_wdata, s_axi_wstrb);
+                    8'h04: ctrl     <= wmask(ctrl, wdata, wstrb);
+                    8'h0C: mac_addr[31:0]  <= wmask(mac_addr[31:0], wdata, wstrb);
                     8'h10: mac_addr[47:32] <= wd_mac_hi[15:0];
-                    8'h3C: scratch  <= wmask(scratch, s_axi_wdata, s_axi_wstrb);
-                    8'h40: ip_addr  <= wmask(ip_addr, s_axi_wdata, s_axi_wstrb);
+                    8'h3C: scratch  <= wmask(scratch, wdata, wstrb);
+                    8'h40: ip_addr  <= wmask(ip_addr, wdata, wstrb);
                     8'h44: if (MCAST_HASH_FILTER != 0)
-                               mc_hash[31:0]  <= wmask(mc_hash[31:0], s_axi_wdata, s_axi_wstrb);
+                               mc_hash[31:0]  <= wmask(mc_hash[31:0], wdata, wstrb);
                     8'h48: if (MCAST_HASH_FILTER != 0)
-                               mc_hash[63:32] <= wmask(mc_hash[63:32], s_axi_wdata, s_axi_wstrb);
-                    8'h84: if (s_axi_wstrb[0]) begin
-                               p_send    <= s_axi_wdata[0];
-                               p_rx_en   <= s_axi_wdata[1];
-                               p_auto_en <= s_axi_wdata[2];
+                               mc_hash[63:32] <= wmask(mc_hash[63:32], wdata, wstrb);
+                    8'h84: if (wstrb[0]) begin
+                               p_send    <= wdata[0];
+                               p_rx_en   <= wdata[1];
+                               p_auto_en <= wdata[2];
                            end
                     8'h88: p_quanta  <= wd_quanta[15:0];
                     8'h8C, 8'h90: begin

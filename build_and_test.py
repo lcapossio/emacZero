@@ -424,6 +424,8 @@ VHDL_FILELIST = os.path.join(PROJECT_DIR, "rtl", "eth_mac_sys_vhdl.f")
 VHDL_TARGETS = ("sim", "xilinx_7series", "xilinx_ultrascale_plus",
                 "intel_cyclone", "none")
 VHDL_L3_FILELIST = os.path.join(PROJECT_DIR, "rtl", "eth_mac_sys_l3_vhdl.f")
+VHDL_10G_FILELIST = os.path.join(PROJECT_DIR, "rtl", "eth_mac_sys_10g_vhdl.f")
+VHDL_10G_TOPS = ("eth_mac_sys_10g", "pcs10gbr")
 
 # Proof-only models in sim/parity/ generated from (or checked against) the
 # real RTL; each script exits 1 when its model is stale.
@@ -582,6 +584,33 @@ def run_ghdl_lint():
             print(f"    {line}")
     else:
         ok(f"GHDL lint (L3 + board VHDL): analyse + elaborate {len(tops)} tops")
+
+    # 10G MAC system and PCS: target-independent, a work library of its own
+    # (it shares async_fifo and sync_fifo with the 1G list).
+    rel = f"sim/.ghdl_{os.getpid()}_10g"
+    workdir = os.path.join(PROJECT_DIR, rel)
+    os.makedirs(workdir, exist_ok=True)
+    with open(VHDL_10G_FILELIST, "r", encoding="utf-8") as f:
+        srcs = [up + ln.strip() for ln in f if ln.strip() and not ln.startswith("#")]
+    steps = [f"cd {rel}", "{q} -a --std=93 " + " ".join(srcs)]
+    steps += ["{q} -e --std=93 " + e for e in VHDL_10G_TOPS]
+    script = " && ".join(steps)
+    try:
+        if ghdl:
+            rc, stdout, stderr = run_cmd(script.format(q=f'"{ghdl}"'),
+                                         cwd=PROJECT_DIR, timeout=600)
+        else:
+            rc, stdout, stderr = _wsl_run(wsl, script.format(q="ghdl"), 600)
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+    if rc != 0:
+        all_ok = False
+        fail("GHDL lint (10G VHDL)")
+        output = "\n".join(x for x in [stdout.strip(), stderr.strip()] if x)
+        for line in output.splitlines()[:20]:
+            print(f"    {line}")
+    else:
+        ok("GHDL lint (10G VHDL): analyse + elaborate " + ", ".join(VHDL_10G_TOPS))
     return all_ok
 
 

@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Leonardo Capossio - bard0 design
+# translateHDL parity manifest: rtl/pcs10gbr.v (golden) vs rtl/vhdl/pcs10gbr.vhd.
+# Run (needs ghdl + yosys): python <translateHDL>/scripts/parity.py sim/parity/pcs10gbr/parity.yml --strict
+# The whole PCS, flattened: encoder, scrambler, gearboxes, block lock, BER
+# monitor and decoder are listed on both sides. Proven at the default BER
+# window (20142 cycles) and at a short one (4) that the bounded check can
+# wrap; 65536 is the largest window the 16-bit timer allows.
+version: 1
+name: pcs10gbr_parity
+description: pcs10gbr Verilog golden vs VHDL port
+
+golden:
+  language: verilog
+  top: pcs10gbr
+  sources: [../../../rtl/pcs10gbr_enc.v, ../../../rtl/pcs10gbr_dec.v,
+            ../../../rtl/pcs10gbr_scrambler.v, ../../../rtl/pcs10gbr_gearbox_tx.v,
+            ../../../rtl/pcs10gbr_gearbox_rx.v, ../../../rtl/pcs10gbr_block_lock.v,
+            ../../../rtl/pcs10gbr_ber_mon.v, ../../../rtl/pcs10gbr.v]
+
+candidate:
+  language: vhdl
+  std: "93"
+  top: pcs10gbr
+  sources: [../../../rtl/vhdl/pcs10gbr_enc.vhd, ../../../rtl/vhdl/pcs10gbr_dec.vhd,
+            ../../../rtl/vhdl/pcs10gbr_scrambler.vhd, ../../../rtl/vhdl/pcs10gbr_gearbox_tx.vhd,
+            ../../../rtl/vhdl/pcs10gbr_gearbox_rx.vhd, ../../../rtl/vhdl/pcs10gbr_block_lock.vhd,
+            ../../../rtl/vhdl/pcs10gbr_ber_mon.vhd, ../../../rtl/vhdl/pcs10gbr.vhd]
+
+interface:
+  top: pcs10gbr
+
+formal:
+  enabled: true
+  engine: yosys
+  induct_depth: 20
+  bounded_depth: 30
+  modules:
+    - name: pcs10gbr
+      param_sets:
+        - {}
+        - {BER_TIMER_CYCLES: 4}
+        - {BER_TIMER_CYCLES: 65536}
+
+# L4 tolerance is wider than the 10% default: GHDL lowers each `case` (the
+# XGMII <-> 10GBASE-R control code tables, 8 lanes, and the block type
+# decode) to one $eq per choice plus a $pmux keyed on that one-hot vector,
+# and Yosys `proc` adds a second $eq per item. Encoder 184 -> 296 cells
+# ($eq 106 -> 170), decoder 220 -> 358 ($eq 98 -> 177); the other five
+# submodules are within one cell. Flop cells match exactly. Whole PCS: +32.8%
+# (762 -> 1012). L2 is the equivalence proof.
+synth:
+  enabled: true
+  tolerance_pct: 40.0

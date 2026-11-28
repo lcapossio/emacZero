@@ -31,12 +31,10 @@ SUITES = {
     "crc32_d64": {
         "toplevel": "crc32_d64",
         "sources": ["rtl/crc32_d64.v"],
-        "skip_vhdl": "10G MAC is Verilog only so far",
     },
     "eth_mac_10g_tx": {
         "toplevel": "eth_mac_10g_tx",
         "sources": ["rtl/crc32_d64.v", "rtl/eth_mac_10g_tx.v"],
-        "skip_vhdl": "10G MAC is Verilog only so far",
     },
     "eth_mac_10g_tx_loop": {
         "toplevel": "h_eth_mac_10g_tx_loop",
@@ -46,7 +44,6 @@ SUITES = {
                     "rtl/pcs10gbr_gearbox_rx.v", "rtl/pcs10gbr_block_lock.v",
                     "rtl/pcs10gbr_ber_mon.v", "rtl/pcs10gbr.v",
                     "sim/cocotb/hdl/h_eth_mac_10g_tx_loop.v"],
-        "skip_vhdl": "10G MAC is Verilog only so far",
     },
     "eth_mac_10g_loop": {
         "toplevel": "h_eth_mac_10g_loop",
@@ -57,7 +54,6 @@ SUITES = {
                     "rtl/pcs10gbr_gearbox_rx.v", "rtl/pcs10gbr_block_lock.v",
                     "rtl/pcs10gbr_ber_mon.v", "rtl/pcs10gbr.v",
                     "sim/cocotb/hdl/h_eth_mac_10g_loop.v"],
-        "skip_vhdl": "10G MAC is Verilog only so far",
     },
 }
 

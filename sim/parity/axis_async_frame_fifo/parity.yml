@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Leonardo Capossio - bard0 design
+# translateHDL parity manifest: rtl/axis_async_frame_fifo.v (golden) vs rtl/vhdl/axis_async_frame_fifo.vhd.
+# Run (needs ghdl + yosys): python <translateHDL>/scripts/parity.py sim/parity/axis_async_frame_fifo/parity.yml --strict
+# eth_mac_sys_10g instantiates it with DATA_WIDTH 73 and ADDR_WIDTH 9..14
+# (DROP_WHEN_FULL 0 for TX, 1 for RX). memory_map turns the memory into
+# flops, out of SAT reach at those depths, so the proof runs at small depths
+# and a narrow word in both drop modes; the RTL is parametric in all three.
+# L4 runs at the production sizes.
+version: 1
+name: axis_async_frame_fifo_parity
+description: axis_async_frame_fifo Verilog golden vs VHDL port
+
+golden:
+  language: verilog
+  top: axis_async_frame_fifo
+  sources: [../../../rtl/axis_async_frame_fifo.v]
+
+candidate:
+  language: vhdl
+  std: "93"
+  top: axis_async_frame_fifo
+  sources: [../../../rtl/vhdl/axis_async_frame_fifo.vhd]
+
+interface:
+  top: axis_async_frame_fifo
+
+formal:
+  enabled: true
+  engine: yosys
+  induct_depth: 20
+  bounded_depth: 30
+  modules:
+    - name: axis_async_frame_fifo
+      param_sets:
+        - {DATA_WIDTH: 3, ADDR_WIDTH: 2, DROP_WHEN_FULL: 1}
+        - {DATA_WIDTH: 3, ADDR_WIDTH: 2, DROP_WHEN_FULL: 0}
+        - {DATA_WIDTH: 2, ADDR_WIDTH: 3, DROP_WHEN_FULL: 1}
+        - {DATA_WIDTH: 2, ADDR_WIDTH: 3, DROP_WHEN_FULL: 0}
+        - {DATA_WIDTH: 1, ADDR_WIDTH: 1, DROP_WHEN_FULL: 0}
+
+synth:
+  enabled: true
+  tolerance_pct: 10.0
+  param_sets:
+    - {}
+    - {ADDR_WIDTH: 9, DROP_WHEN_FULL: 0}

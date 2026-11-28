@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Leonardo Capossio - bard0 design
+# translateHDL parity manifest: rtl/eth_pause_10g.v (golden) vs rtl/vhdl/eth_pause_10g.vhd.
+# Run (needs ghdl + yosys): python <translateHDL>/scripts/parity.py sim/parity/eth_pause_10g/parity.yml --strict
+# eth_mac_sys_10g instantiates it with LEVEL_W = RX_FIFO_ADDR_WIDTH + 1 and
+# LEVEL_MAX = (8 << RX_FIFO_ADDR_WIDTH) - 8: 12 / 16376 at the default
+# RX_FIFO_ADDR_WIDTH 11, 13 / 32760 on the ZCU106 (12). Also proven: the
+# module defaults (12 / 16384), a small RX FIFO (2**3 words: 4 / 56), the
+# widest rx_level (17, no zero padding in front of it) and a LEVEL_MAX past
+# 20 bits (2**20 + 5, truncated to 5 by the Verilog `parameter [19:0]`).
+version: 1
+name: eth_pause_10g_parity
+description: eth_pause_10g Verilog golden vs VHDL port
+
+golden:
+  language: verilog
+  top: eth_pause_10g
+  sources: [../../../rtl/eth_pause_10g.v]
+
+candidate:
+  language: vhdl
+  std: "93"
+  top: eth_pause_10g
+  sources: [../../../rtl/vhdl/eth_pause_10g.vhd]
+
+interface:
+  top: eth_pause_10g
+
+formal:
+  enabled: true
+  engine: yosys
+  induct_depth: 20
+  bounded_depth: 30
+  modules:
+    - name: eth_pause_10g
+      param_sets:
+        - {}
+        - {LEVEL_W: 12, LEVEL_MAX: 16376}
+        - {LEVEL_W: 13, LEVEL_MAX: 32760}
+        - {LEVEL_W: 4, LEVEL_MAX: 56}
+        - {LEVEL_W: 17, LEVEL_MAX: 1048581}
+
+synth:
+  enabled: true
+  tolerance_pct: 10.0
+  param_sets:
+    - {}
+    - {LEVEL_W: 13, LEVEL_MAX: 32760}

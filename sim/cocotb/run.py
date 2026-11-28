@@ -57,10 +57,12 @@ VHDL_UTIL = "rtl/vhdl/emz_util_pkg.vhd"
 # VHDL files a module needs that its Verilog source list does not show:
 # - eth_mac_rx instantiates csum_calc only when RX_CSUM_OFFLOAD=1, so Verilog
 #   source lists may leave it out, but VHDL analyses the entity regardless.
-# - axilite_regs `includes rtl/version.vh; the VHDL uses a package instead.
+# - axilite_regs and eth_mac_sys_10g `include rtl/version.vh; the VHDL uses a
+#   package instead.
 VHDL_EXTRA_DEPS = {
     "eth_mac_rx": ["rtl/vhdl/csum_calc.vhd"],
     "axilite_regs": ["rtl/vhdl/emz_version_pkg.vhd"],
+    "eth_mac_sys_10g": ["rtl/vhdl/emz_version_pkg.vhd"],
 }
 
 

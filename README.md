@@ -87,7 +87,8 @@ For synthesis, define the DDR cell target: `XILINX_7SERIES` or
 
 **VHDL**: [rtl/eth_mac_sys_vhdl.f](rtl/eth_mac_sys_vhdl.f). The first file picks
 the vendor target. Entity, generic and port names match the Verilog
-([docs/vhdl_port.md](docs/vhdl_port.md)).
+([docs/vhdl_port.md](docs/vhdl_port.md)). The 10G MAC system and PCS:
+[rtl/eth_mac_sys_10g_vhdl.f](rtl/eth_mac_sys_10g_vhdl.f).
 
 **LiteX**: `litex_emaczero/emaczero.py` wraps `eth_mac_sys` as a
 `LiteXModule` with LiteX AXI-Lite and AXI-Stream interfaces:
