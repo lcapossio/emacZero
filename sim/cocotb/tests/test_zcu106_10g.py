@@ -702,7 +702,7 @@ async def mac_service_switch(dut):
 # ---------------------------------------------------------------------------
 # EIO control word bits (zcu106_10g_top.v)
 B_GEN, B_INJ, B_CLEAR, B_MAC, B_SWEEP, B_CSR_GO, B_CSR_WRITE = 8, 9, 10, 13, 14, 120, 121
-B_UDP = 15
+B_UDP, B_CSUM = 15, 53
 
 
 class DualPort:
@@ -800,7 +800,7 @@ async def dual_check(ports):
         assert await rx.csr64(0xC0) == t["gen"], "RX_FRAMES"
         assert await tx.csr64(0xB8) == await rx.csr64(0xC8), "TX_BYTES != RX_BYTES"
         # every error, drop and underrun counter, both ends
-        for a in (0xD0, 0xD4, 0xD8, 0xDC, 0xE8, 0xEC, 0xF0, 0xF4, 0xF8):
+        for a in (0x80, 0xD0, 0xD4, 0xD8, 0xDC, 0xE8, 0xEC, 0xF0, 0xF4, 0xF8):
             assert await rx.csr(a) == 0 and await tx.csr(a) == 0, f"counter 0x{a:02X}"
 
 
@@ -908,6 +908,62 @@ async def dual_udp(dut):
     c0, c1 = p0.counts(), p1.counts()
     assert c0["good"] > 0 and c1["good"] > 0
     await dual_check(ports)
+
+
+@cocotb.test(timeout_time=20, timeout_unit="ms")
+async def dual_checksum(dut):
+    """Both MACs fix and check UDP checksums at minimum-frame line rate."""
+    if dut._name != "h_mac10g_dual":
+        return
+    ports = await dual_setup(dut)
+    initial_ctrl = []
+    for q in ports:
+        ctrl = await q.csr(0x04)
+        initial_ctrl.append(ctrl)
+        assert (await q.csr(0x98)) & 0x06 == 0x06, "CAPS: checksum offload built"
+        await q.csr(0x04, (ctrl & ~0x100) | 0x280)
+        q.set(B_UDP, True)
+        q.set(B_CSUM, True)
+    for q in ports:
+        q.set(B_GEN, True)
+    await ClockCycles(dut.clk_a, 2000)
+    start = [q.counts()["good"] for q in ports]
+    cycles = 10000
+    await ClockCycles(dut.clk_a, cycles)
+    want_rate = 8 * 32 / 33 / 84
+    for q, initial in zip(ports, start):
+        rate = (q.counts()["good"] - initial) / cycles
+        dut._log.info("port %d checksum rate %.5f frames/cycle, line rate %.5f",
+                      q.p, rate, want_rate)
+        assert rate > want_rate * 0.99, f"port {q.p}: {rate:.5f} frames/cycle"
+        q.set(B_GEN, False)
+    await dual_drain(dut, ports)
+    await dual_check(ports)
+    before = [q.counts() for q in ports]
+
+    # Keep both RX checkers enabled and stop fixing the junk on both TX paths.
+    for q, ctrl in zip(ports, initial_ctrl):
+        await q.csr(0x04, (ctrl & ~0x180) | 0x200)
+    for q in ports:
+        q.set(B_GEN, True)
+    await ClockCycles(dut.clk_a, 4000)
+    for q in ports:
+        q.set(B_GEN, False)
+    for _ in range(100):
+        await ClockCycles(dut.clk_a, 100)
+        totals = [q.counts()["gen"] for q in ports]
+        received = [await q.csr64(0xC0) for q in ports]
+        if received == totals[::-1]:
+            break
+    for tx, rx in ((ports[0], ports[1]), (ports[1], ports[0])):
+        sent = totals[tx.p] - before[tx.p]["gen"]
+        assert sent > 0
+        assert await tx.csr64(0xB0) == received[rx.p] == totals[tx.p]
+        assert await tx.csr64(0xB8) == await rx.csr64(0xC8)
+        assert await rx.csr(0x80) == await rx.csr(0xEC) == sent
+        assert await rx.csr(0xD0) == await rx.csr(0xE8) == 0
+        assert rx.counts()["good"] == before[rx.p]["good"]
+        assert rx.counts()["bad"] == rx.counts()["tuser"] == rx.counts()["gaps"] == 0
 
 
 @cocotb.test(timeout_time=20, timeout_unit="ms")

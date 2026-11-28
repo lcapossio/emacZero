@@ -13,6 +13,7 @@ resets act on (default 0).
     python fpga/zcu106/scripts/sfp10g_test.py mac --loopback pma --len 60 --seconds 10
     python fpga/zcu106/scripts/sfp10g_test.py --sfp 1 mac --loopback pma --len 1514
     python fpga/zcu106/scripts/sfp10g_test.py mac --csum --sweep --len 1514
+    python fpga/zcu106/scripts/sfp10g_test.py dual --csum --len 9014 --len1 60
     python fpga/zcu106/scripts/sfp10g_test.py dual --len 60 --seconds 10
     python fpga/zcu106/scripts/sfp10g_test.py dual --sweep --len 1514 --len1 9000
     python fpga/zcu106/scripts/sfp10g_test.py dual --udp --len 9014 --seconds 10
@@ -53,7 +54,8 @@ dual     MAC mode on both ports at once over a fibre from SFP0 to SFP1 (no
          arrived good and in order and both MACs' counters agree (TX_FRAMES
          and TX_BYTES of one = RX_FRAMES and RX_BYTES of the other, no error,
          drop or underrun). --inject puts one bad frame in port 0's stream,
-         which port 1 must count once. Lengths up to 9014.
+         which port 1 must count once. Lengths up to 9014. --csum implies
+         --udp and runs the two checksum phases of mac on both ports at once.
 fault    link fault signalling over the same fibre: dual traffic of --len
          bytes, then SFP1's transmitter inhibited (held at a constant level)
          for --off seconds, which darkens SFP1 -> SFP0 (neither laser can be
@@ -182,9 +184,10 @@ MAC_COUNTERS = [  # (name, address, 64-bit)
     ("LOCAL_FAULTS", 0xA8, False), ("REMOTE_FAULTS", 0xAC, False),
     ("RX_ERR_CSUM", 0x80, False),
 ]
-R_CTRL, R_STATUS, R_IP_ADDR = 0x04, 0x08, 0x40
+R_CTRL, R_STATUS, R_IP_ADDR, R_CAPS = 0x04, 0x08, 0x40, 0x98
 C_TX_CSUM, C_RX_CSUM = 0x80, 0x200     # CTRL[7], CTRL[9]
 C_PASS = 0x100                          # CTRL[8] passthrough
+CAPS_CSUM = 0x06                        # CAPS[1] TX and CAPS[2] RX
 RATE_MIN = 0.98     # of line rate: the least mac / dual accept with --ipg 0
 R_PAUSE_CTRL, R_PAUSE_Q, R_PAUSE_RX, R_PAUSE_TX = 0x84, 0x88, 0x8C, 0x90
 R_XOFF, R_XON, R_REFRESH = 0x9C, 0xA0, 0xA4
@@ -589,7 +592,7 @@ def cmd_dual(b, args):
     time.sleep(0.01)
     b.set_bit(B_MAC, True, both)
     b.set_bit(B_SWEEP, args.sweep, both)
-    b.set_bit(B_UDP, args.udp, both)
+    b.set_bit(B_UDP, args.udp or args.csum, both)
     b.set_bit(B_CSUM, False, both)
     b.set_field(0, 3, LOOPBACK["none"], both)
     b.set_bit(B_LPM, args.lpm, both)
@@ -603,11 +606,52 @@ def cmd_dual(b, args):
         print("FAIL: no block lock on both ports (is the fibre SFP0 <-> SFP1 in?)")
         return 1
     time.sleep(0.01)
+
+    original_port = b.sfp
+    saved_ctrl = {}
+    try:
+        if args.csum:
+            for q in both:
+                b.sfp = q
+                if (b.csr(R_CAPS) & CAPS_CSUM) != CAPS_CSUM:
+                    raise SystemExit("SFP%d: TX and RX checksum offload required" % q)
+                saved_ctrl[q] = b.csr(R_CTRL)
+            b.set_bit(B_CSUM, True, both)
+
+        ok = True
+        for checker_only in ((False, True) if args.csum else (False,)):
+            if args.csum:
+                print("RX checking only" if checker_only else "TX insertion and RX checking")
+            for q, ctrl in saved_ctrl.items():
+                b.sfp = q
+                ctrl = (ctrl & ~(C_PASS | C_TX_CSUM)) | C_RX_CSUM
+                if not checker_only:
+                    ctrl |= C_TX_CSUM
+                b.csr(R_CTRL, ctrl)
+                print("  SFP%d checksum test: CTRL 0x%03x" % (q, ctrl))
+            ok = dual_phase(b, args, lens, checker_only) and ok
+    finally:
+        if saved_ctrl:
+            b.set_bit(B_GEN, False, both)
+            b.set_bit(B_CSUM, False, both)
+            for q, ctrl in saved_ctrl.items():
+                b.sfp = q
+                b.csr(R_CTRL, ctrl)
+        b.sfp = original_port
+    print("PASS" if ok else "FAIL")
+    return 0 if ok else 1
+
+
+def dual_phase(b, args, lens, checker_only):
+    """Generate traffic in both directions and check the peer's counters."""
+    both = list(range(PORTS))
     b.pulse(B_CLEAR, sfps=both)
     for q in both:
         b.sfp = q
         b.mac_clear()
-    secs, sents = run_gen(b, args.seconds, "mac_gen_frames", args.inject, both, [0])
+    seconds = 1.0 if checker_only else args.seconds
+    inject = args.inject and not checker_only
+    secs, sents = run_gen(b, seconds, "mac_gen_frames", inject, both, [0])
     fs = b.read_all()
     cs = []
     for q in both:
@@ -624,7 +668,7 @@ def cmd_dual(b, args):
               "of frames with FCS; line rate %.4f Mpps (%.2f%%)"
               % (tx, rx, sent, "%.0f" % avg_len, secs, pps / 1e6,
                  pps * (avg_len + 4) * 8 / 1e9, line / 1e6, 100 * pps / line))
-        if args.udp:
+        if (args.udp or args.csum) and not checker_only:
             print("  " + udp_line(pps, avg_len))
         print("  checker at SFP%d: good %d bad %d tuser %d seq_gaps %d"
               % (rx, fr["mac_good"], fr["mac_bad"], fr["mac_tuser"], fr["mac_seq_gaps"]))
@@ -635,23 +679,27 @@ def cmd_dual(b, args):
               % (rx, cr["RX_FRAMES"], cr["RX_BYTES"], cr["RX_ERR_FCS"],
                  cr["RX_ERR_CTL"], cr["RX_ERR_OVERSIZE"], cr["RX_DROP"],
                  cr["RX_DISCARD"], fr["lock_losses"]))
-        want_bad = 1 if (args.inject and tx == 0) else 0
+        want_bad = int(inject and tx == 0)
+        delivered = 0 if checker_only else sent & M32
+        rejected = sent & M32 if checker_only else 0
+        print("  SFP%d RX_ERR_CSUM %d (expected %d)" % (rx, cr["RX_ERR_CSUM"], rejected))
         good = (sent > 0
-                and (fr["mac_good"] + fr["mac_bad"]) & M32 == sent & M32
+                and (fr["mac_good"] + fr["mac_bad"]) & M32 == delivered
                 and fr["mac_bad"] == want_bad
                 and fr["mac_tuser"] == 0 and fr["mac_seq_gaps"] == 0
                 and ct["TX_FRAMES"] == sent and cr["RX_FRAMES"] == sent
                 and ct["TX_BYTES"] == cr["RX_BYTES"]
-                and ct["TX_UNDERRUN"] == 0 and ct["TX_DROP"] == 0
+                and ct["TX_UNDERRUN"] == 0 and ct["TX_DROP"] == 0 and ct["TX_ERR"] == 0
                 and cr["RX_ERR_FCS"] == 0 and cr["RX_ERR_CTL"] == 0
-                and cr["RX_ERR_OVERSIZE"] == 0 and cr["RX_DROP"] == 0
-                and cr["RX_DISCARD"] == 0
+                and cr["RX_ERR_OVERSIZE"] == 0 and cr["RX_ERR_UNDERSIZE"] == 0
+                and cr["RX_DROP"] == 0 and cr["RX_DISCARD"] == rejected
+                and cr["RX_ERR_CSUM"] == rejected
                 and fr["lock_losses"] == 0 and fr["block_lock"])
-        good = rate_ok(pps, line, args.ipg) and good
+        if not checker_only:
+            good = rate_ok(pps, line, args.ipg) and good
         print("  %s" % ("ok" if good else "FAIL"))
         ok = ok and good
-    print("PASS" if ok else "FAIL")
-    return 0 if ok else 1
+    return ok
 
 
 def cmd_fault(b, args):
@@ -930,6 +978,8 @@ def main():
     dp.add_argument("--lpm", action="store_true", help="LPM receivers instead of DFE")
     dp.add_argument("--inject", action="store_true")
     dp.add_argument("--udp", action="store_true", help="IPv4 / UDP datagrams")
+    dp.add_argument("--csum", action="store_true",
+                    help="test TX and RX checksum offload on both ports (implies --udp)")
     fp = sub.add_parser("fault")
     fp.add_argument("--seconds", type=float, default=1.0,
                     help="traffic before and after SFP1's transmitter is off")

@@ -409,6 +409,7 @@ python fpga/zcu106/scripts/sfp10g_test.py --sfp 1 mac --loopback pma --len 1514
 python fpga/zcu106/scripts/sfp10g_test.py mac --csum --sweep --len 1514 --seconds 10
 python fpga/zcu106/scripts/sfp10g_test.py dual --len 60 --seconds 10
 python fpga/zcu106/scripts/sfp10g_test.py dual --udp --len 9014 --seconds 10
+python fpga/zcu106/scripts/sfp10g_test.py dual --csum --len 9014 --len1 60 --seconds 10
 python fpga/zcu106/scripts/sfp10g_test.py fault --len 60
 python fpga/zcu106/scripts/sfp10g_test.py --sfp 1 pause --len 1514 --seconds 10
 python fpga/zcu106/scripts/sfp10g_test.py service --ip 192.168.10.200 --watch 30
@@ -501,6 +502,12 @@ inserter must correct every frame (all good at the checker) and none may
 fail the MAC's own check (RX_ERR_CSUM 0). Then, for 1 s, CTRL[9] alone:
 every frame must fail the check and be dropped (RX_ERR_CSUM = RX_DISCARD =
 frames sent, nothing at the checker). CTRL is put back after.
+
+`dual --csum` runs those phases on both ports at once over the duplex
+fibre. With TX insertion and RX checking enabled on both ports, it checks
+peer frame delivery, byte counts and the rate in each direction. With both
+TX inserters disabled, each RX must count and discard every frame from
+its peer. The script restores both ports' CTRL registers after the test.
 
 Simulated: the reset sequencer against a model of the GT reset handshakes,
 both test paths through PCS -> serial loopback -> PCS, and both ports' lanes
