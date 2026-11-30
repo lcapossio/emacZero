@@ -515,8 +515,27 @@ with a "fibre" between them, traffic both ways at once (the `gt10g_reset`,
 `xgmii_test_loop*`, `mac10g_test_loop` and `mac10g_dual` cocotb suites; the
 last two simulate `zcu106_10g_lane` itself, `mac10g_test_loop` also the
 checksum test mode).
-The GT itself is only tested on the board. The two-port design, with the
-checksum offload in both MACs, meets timing (WNS +0.585 ns, WHS +0.011 ns).
+The GT itself is only tested on the board.
+
+Tested on the board, full-duplex throughput (2026-11-30, SFP0 to SFP1 over
+duplex fibre). The Verilog bitstream from `4c0dd80` with XDC fix `8586b42`
+met routed timing (WNS +0.356 ns, WHS +0.010 ns). The FPGA traffic generators
+ran within 0.12% of 10 Gb/s wire rate in each direction simultaneously.
+The 10 s throughput runs had zero frame errors, drops, underruns or lock
+losses.
+
+- `dual --len 60 --seconds 10`: 14.87 Mpps and 7.61 Gb/s of Ethernet frames
+  including FCS in each direction.
+- `dual --udp --len 1514 --len1 9014 --seconds 10`: standard frames from
+  SFP0 to SFP1 at 9.880 Gb/s and jumbo frames from SFP1 to SFP0 at
+  9.989 Gb/s, including FCS. The host estimated UDP payload rates of 9.581
+  and 9.938 Gb/s, within 0.12% of the respective line-rate limits of 9.571
+  and 9.927 Gb/s.
+- `dual --csum --len 9014 --len1 60 --seconds 10`: checksum insertion and
+  checking sustained line rate in both directions. With TX insertion
+  disabled, SFP1 discarded all 145,238 jumbo frames and SFP0 discarded all
+  15,659,797 minimum frames. On each receiver `RX_ERR_CSUM` matched
+  `RX_DISCARD`, and the application-side checker received no frames.
 
 Tested on the board, two ports (2026-11-27, 10GBASE-SR SFP+ in cages 0
 and 1, one duplex fibre between them), every run checked frame by frame by
