@@ -828,34 +828,48 @@ def cmd_pause(b, args):
         raise SystemExit("--len must be 60..6000 (room for XOFF in the RX FIFO)")
     if not 1 <= args.throttle <= 15:
         raise SystemExit("--throttle must be 1..15")
-    b.set_bit(B_GEN, False)
+    receiver = b.sfp
+    sender = 1 - receiver if args.peer else receiver
+    ports = list(range(PORTS)) if args.peer else [receiver]
+    loopback = "none" if args.peer else args.loopback
+    b.set_bit(B_GEN, False, ports)
     time.sleep(0.01)
-    b.set_bit(B_SERVICE, False)
-    b.set_bit(B_MAC, True)
-    b.set_bit(B_SWEEP, False)
-    b.set_bit(B_UDP, False)
-    b.set_field(0, 3, LOOPBACK[args.loopback])
-    b.set_field(64, 16, args.len)
-    b.set_field(24, 8, 0)
-    b.csr(R_PAUSE_CTRL, 0)
-    b.set_field(B_THROTTLE, 4, args.throttle)
-    b.pulse(B_RXRST)
-    if wait_lock(b) is None:
-        show(b.read())
-        print("FAIL: no block lock")
-        return 1
+    b.set_bit(B_SERVICE, False, ports)
+    b.set_bit(B_MAC, True, ports)
+    b.set_bit(B_SWEEP, False, ports)
+    b.set_bit(B_UDP, False, ports)
+    b.set_field(0, 3, LOOPBACK[loopback], ports)
+    b.set_field(64, 16, args.len, ports)
+    b.set_field(24, 8, 0, ports)
+    b.set_field(B_THROTTLE, 4, 0, ports)
+    saved_ctrl = {}
+    saved_cfg = {}
     try:
+        for port in ports:
+            b.sfp = port
+            saved_ctrl[port] = b.csr(R_PAUSE_CTRL) & (P_RX_EN | P_AUTO)
+            b.csr(R_PAUSE_CTRL, 0)
+        b.sfp = receiver
+        saved_cfg = {addr: b.csr(addr) for addr in (R_PAUSE_Q, R_XOFF, R_XON, R_REFRESH)}
+        b.set_field(B_THROTTLE, 4, args.throttle)
+        b.pulse(B_RXRST, sfps=ports)
+        if wait_lock(b, sfps=ports) is None:
+            for port in ports:
+                show(b.read(port))
+            print("FAIL: no block lock")
+            return 1
+
         # without PAUSE: the throttled checker must lose frames
         time.sleep(0.01)
-        b.pulse(B_CLEAR)
         b.mac_clear()
-        run_gen(b, 1.0, "mac_gen_frames")
+        run_gen(b, 1.0, "mac_gen_frames", sfps=ports)
         c0 = b.mac_counters()
-        print("  without PAUSE: RX_DROP %d of %d frames received"
-              % (c0["RX_DROP"], c0["RX_FRAMES"]))
+        print("  SFP%d without PAUSE: RX_DROP %d of %d frames received"
+              % (receiver, c0["RX_DROP"], c0["RX_FRAMES"]))
         if c0["RX_DROP"] == 0:
             print("  FAIL: the checker keeps up without PAUSE, so this run tests "
                   "nothing; use a higher --throttle or a longer --len")
+            return 1
         # automatic PAUSE
         flen = args.len + 24        # with FCS, preamble and gap
         xoff = RX_FIFO_BYTES - 8 - 4 * flen - 1024
@@ -863,43 +877,65 @@ def cmd_pause(b, args):
         b.csr(R_XOFF, xoff)
         b.csr(R_XON, xoff // 2)
         b.csr(R_REFRESH, 0)
-        b.csr(R_PAUSE_CTRL, P_RX_EN | P_AUTO)
+        b.csr(R_PAUSE_CTRL, P_AUTO | (P_RX_EN if sender == receiver else 0))
         st = b.csr(R_PAUSE_CTRL)
         if st & P_CFG_ERR:
             print("FAIL: auto_cfg_err (PAUSE_CTRL 0x%02x)" % st)
             return 1
-        b.pulse(B_CLEAR)
-        b.mac_clear()
-        b.csr(R_PAUSE_RX, 0)
-        secs, sent = run_gen(b, args.seconds, "mac_gen_frames")
-        sent = sent[b.sfp]
-        time.sleep(0.05)
-        f = b.read()
-        c = b.mac_counters()
-        prx, ptx = b.csr(R_PAUSE_RX), b.csr(R_PAUSE_TX)
+        if args.peer:
+            b.sfp = sender
+            b.csr(R_PAUSE_CTRL, P_RX_EN)
+        b.pulse(B_CLEAR, sfps=ports)
+        for port in ports:
+            b.sfp = port
+            b.mac_clear()
+            b.csr(R_PAUSE_RX, 0)
+        secs, sent = run_gen(b, args.seconds, "mac_gen_frames", sfps=ports)
+        fields = b.read_all()
+        counters, prx, ptx = {}, {}, {}
+        for port in ports:
+            b.sfp = port
+            counters[port] = b.mac_counters()
+            prx[port] = b.csr(R_PAUSE_RX)
+            ptx[port] = b.csr(R_PAUSE_TX)
     finally:
-        b.csr(R_PAUSE_CTRL, 0)
-        b.set_field(B_THROTTLE, 4, 0)
-    show(f)
-    print("  MAC counters: " + " ".join("%s %d" % kv for kv in c.items()))
+        b.set_bit(B_GEN, False, ports)
+        b.set_field(B_THROTTLE, 4, 0, ports)
+        b.sfp = receiver
+        if receiver in saved_ctrl:
+            b.csr(R_PAUSE_CTRL, 0)
+            for addr, value in saved_cfg.items():
+                b.csr(addr, value)
+        for port, ctrl in saved_ctrl.items():
+            b.sfp = port
+            b.csr(R_PAUSE_CTRL, ctrl)
+        b.sfp = receiver
     beats = (args.len + 7) // 8
     cap = (16 - args.throttle) / 16 * 200e6 / beats
-    pps = sent / secs
-    print("  XOFF %d XON %d quanta %d: sent %d frames in %.2f s, %.4f Mpps; the "
+    pps = sent[sender] / secs
+    print("  XOFF %d XON %d quanta %d: sent %d frames in %.2f s, %.4f Mpps. The "
           "throttled checker takes at most %.4f Mpps (%.1f%%); %d PAUSE frames "
           "sent, %d received"
-          % (xoff, xoff // 2, args.quanta, sent, secs, pps / 1e6, cap / 1e6,
-             100 * pps / cap, ptx, prx))
-    ok = (c0["RX_DROP"] > 0
-          and sent > 0
-          and f["mac_good"] == sent & M32 and f["mac_bad"] == 0
-          and f["mac_tuser"] == 0 and f["mac_seq_gaps"] == 0
-          and c["RX_DROP"] == 0 and c["RX_ERR_FCS"] == 0
-          and c["TX_UNDERRUN"] == 0
-          and ptx > 0 and prx == ptx
-          and c["RX_DISCARD"] == prx
-          and c["TX_FRAMES"] == sent + ptx and c["RX_FRAMES"] == sent + prx
-          and f["lock_losses"] == 0 and f["block_lock"])
+          % (xoff, xoff // 2, args.quanta, sent[sender], secs, pps / 1e6, cap / 1e6,
+             100 * pps / cap, ptx[receiver], prx[sender]))
+    ok = ptx[receiver] > 0
+    for port in ports:
+        peer = 1 - port if args.peer else port
+        f, c = fields[port], counters[port]
+        show(f)
+        print("  SFP%d MAC counters: " % port + " ".join("%s %d" % kv for kv in c.items()))
+        print("  SFP%d PAUSE sent %d, received %d" % (port, ptx[port], prx[port]))
+        good = (sent[port] > 0
+                and f["mac_good"] == sent[peer] & M32 and f["mac_bad"] == 0
+                and f["mac_tuser"] == 0 and f["mac_seq_gaps"] == 0
+                and c["RX_DROP"] == 0 and c["RX_ERR_FCS"] == 0
+                and c["TX_UNDERRUN"] == 0 and c["TX_DROP"] == 0
+                and c["RX_DISCARD"] == prx[port] == ptx[peer]
+                and c["TX_FRAMES"] == sent[port] + ptx[port]
+                and c["RX_FRAMES"] == sent[peer] + prx[port]
+                and c["RX_BYTES"] == counters[peer]["TX_BYTES"]
+                and f["lock_losses"] == 0 and f["block_lock"])
+        ok = good and ok
     print("PASS" if ok else "FAIL")
     return 0 if ok else 1
 
@@ -987,7 +1023,10 @@ def main():
                     help="seconds with SFP1's transmitter off")
     fp.add_argument("--len", type=int, default=60)
     pp = sub.add_parser("pause")
-    pp.add_argument("--loopback", choices=sorted(LOOPBACK), default="pma")
+    pause_path = pp.add_mutually_exclusive_group()
+    pause_path.add_argument("--loopback", choices=sorted(LOOPBACK), default="pma")
+    pause_path.add_argument("--peer", action="store_true",
+                            help="both ports over duplex fibre, throttling the --sfp receiver")
     pp.add_argument("--seconds", type=float, default=5.0)
     pp.add_argument("--len", type=int, default=1514)
     pp.add_argument("--throttle", type=int, default=10,

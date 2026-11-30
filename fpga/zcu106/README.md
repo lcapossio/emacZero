@@ -412,6 +412,7 @@ python fpga/zcu106/scripts/sfp10g_test.py dual --udp --len 9014 --seconds 10
 python fpga/zcu106/scripts/sfp10g_test.py dual --csum --len 9014 --len1 60 --seconds 10
 python fpga/zcu106/scripts/sfp10g_test.py fault --len 60
 python fpga/zcu106/scripts/sfp10g_test.py --sfp 1 pause --len 1514 --seconds 10
+python fpga/zcu106/scripts/sfp10g_test.py --sfp 1 pause --peer --len 1514 --seconds 10
 python fpga/zcu106/scripts/sfp10g_test.py service --ip 192.168.10.200 --watch 30
 python fpga/zcu106/scripts/sfp10g_test.py csr 0xC0      # read a MAC CSR
 ```
@@ -469,6 +470,12 @@ lane's MAC has the multicast hash filter with an empty table, so PAUSE
 frames stop at the filter. It prints the frame rate against what the
 throttled checker can take. The transmitter keeps sending during a near-end
 loopback, so run it on a port whose fibre is not on a switch.
+
+`pause --peer` sends data in both directions over the same SFP0 to SFP1
+duplex fibre as `dual`. The `--sfp` receiver is throttled and sends automatic
+PAUSE frames. Its peer honours PAUSE while continuing to receive data.
+The test compares the PAUSE counts across the link and requires complete,
+in-order delivery and zero RX drops in both directions with PAUSE enabled.
 
 `service` puts the `--sfp` port in service mode, for a fibre to a 10G
 switch with a PC on it. The port's `eth_mac_sys_10g` then carries the demo
@@ -536,6 +543,25 @@ losses.
   disabled, SFP1 discarded all 145,238 jumbo frames and SFP0 discarded all
   15,659,797 minimum frames. On each receiver `RX_ERR_CSUM` matched
   `RX_DISCARD`, and the application-side checker received no frames.
+- `fault --len` at 60, 1514 and 9014 bytes: inhibiting SFP1's transmitter
+  raised one local fault at SFP0 and one remote fault at SFP1. Both
+  generators stopped during the fault and resumed on recovery. SFP0 to
+  SFP1 lost zero frames throughout. SFP1 to SFP0 lost 7, 1 and 2 frames
+  during the respective cuts, with one FCS error on the cut frame per run.
+  After recovery both directions had zero losses, sequence gaps or FCS errors.
+- `dual --udp --len 60 --len1 9014 --seconds 120`: all 1,808,496,375 minimum
+  frames and 16,815,189 jumbo frames arrived in order, with matching MAC
+  byte counts and zero errors, drops, underruns or lock losses. The
+  host-timed rates were within 0.65% of the theoretical rates.
+- `--sfp 1 pause --len 1514 --seconds 10`: PMA loopback dropped 431,485
+  frames with PAUSE disabled. With automatic PAUSE it delivered all
+  3,969,737 data frames and counted 441,080 PAUSE frames in each direction
+  through the MAC, with zero data drops.
+- `--sfp 1 pause --peer --len 1514 --seconds 10`: the throttled SFP1 receiver
+  dropped 4,545,209 frames with PAUSE disabled. With PAUSE enabled, SFP1
+  sent 576,156 PAUSE frames and SFP0 received all of them. SFP0 to SFP1
+  delivered all 5,476,585 data frames and SFP1 to SFP0 all 11,287,923, with
+  zero frame errors, drops, sequence gaps or lock losses.
 
 Tested on the board, two ports (2026-11-27, 10GBASE-SR SFP+ in cages 0
 and 1, one duplex fibre between them), every run checked frame by frame by
