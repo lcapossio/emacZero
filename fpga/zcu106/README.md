@@ -659,6 +659,43 @@ fibre to a switch):
   frame; LPM receiver all good. Every run starts with an RX reset, which
   resets the RX FIFO on both sides: nothing stale comes out after it.
 
+### Vivado clock and CDC review
+
+On the routed Verilog design, Vivado 2025.2 reports `TIMING-1` and
+`TIMING-3` on the four GT clock overrides. The manual 3.103 ns clocks
+have a falling edge at 1.551 ns. Vivado can derive all four GT outputs
+from QPLL0 with a falling edge at 1.552 ns. A checkpoint experiment renamed
+the derived clocks and limited the reference-clock group to `sfp_refclk`
+itself, so the group did not cut the GT user-clock crossings. The experiment
+cleared both warning IDs and retained +0.356 ns setup and +0.010 ns hold
+slack with zero unconstrained internal endpoints. The 3 ns per-port RX to
+TX and 4 ns application-to-GT bounds retained their endpoint counts in both
+directions where paths exist. The board measurements used the bitstream
+with manual roots. The recovered RX clocks still require asynchronous CDC
+handling.
+
+- `CDC-1` and `CDC-15` include distributed statistics FIFO paths and the
+  received PAUSE quanta. The FIFO reads are qualified by synchronized Gray
+  pointers. The PAUSE timer samples the held quanta after the synchronized
+  receive toggle and its delay stages. These paths retain the 4 ns and 3 ns
+  datapath bounds, respectively.
+- `CDC-6` includes Gray pointers and event counters, plus quasi-static MAC
+  and PAUSE configuration buses. The configuration protocol keeps settings
+  stable around use. Automatic PAUSE latches its settings at enable and
+  delays their use while they settle.
+- The EIO findings include debug counter sampling (`CDC-10`, `CDC-11`),
+  static generator and checker settings, and the CSR request bundle. The
+  host holds CSR payload stable across its synchronized request toggle and
+  handshake. All 30 `CDC-13` findings come from the test-only EIO throttle
+  driving RX FIFO BRAM enables. Set that throttle with traffic stopped.
+- The four MAC reset paths reported as `CDC-10` and `LUTAR-1` combine the
+  application and GT resets for asynchronous assertion. Release goes
+  through application-domain synchronizers. The reports retain these
+  findings and the general `TIMING-9` CDC warning.
+
+Clock groups take precedence over datapath-only timing bounds.
+[AMD UG903](https://docs.amd.com/r/2025.2-English/ug903-vivado-using-constraints/Recommended-Asynchronous-Clock-Groups-Constraints)
+
 ## Si5328 build
 
 Only used with `-tclargs si5328`. The Si5328 (U20) drives Quad 225
