@@ -670,18 +670,20 @@ fibre to a switch):
 
 ### Vivado clock and CDC review
 
-On the routed Verilog design, Vivado 2025.2 reports `TIMING-1` and
-`TIMING-3` on the four GT clock overrides. The manual 3.103 ns clocks
-have a falling edge at 1.551 ns. Vivado can derive all four GT outputs
-from QPLL0 with a falling edge at 1.552 ns. A checkpoint experiment renamed
-the derived clocks and limited the reference-clock group to `sfp_refclk`
-itself, so the group did not cut the GT user-clock crossings. The experiment
-cleared both warning IDs and retained +0.356 ns setup and +0.010 ns hold
-slack with zero unconstrained internal endpoints. The 3 ns per-port RX to
-TX and 4 ns application-to-GT bounds retained their endpoint counts in both
-directions where paths exist. The board measurements used the bitstream
-with manual roots. The recovered RX clocks still require asynchronous CDC
-handling.
+Vivado 2025.2 derives all four GT output clocks from QPLL0 at a 3.103 ns
+period. The XDC renames those clocks and groups only `sfp_refclk` for the
+reference-clock meter. The recovered RX clocks still require asynchronous
+CDC handling. The fresh routed build on 2026-12-01 cleared the previous
+`TIMING-1` and `TIMING-3` findings and met timing with +0.376 ns setup and
++0.010 ns hold slack, zero unconstrained internal endpoints and zero DRC
+violations. Both 3 ns per-port RX-to-TX bounds and all eight 4 ns bounds
+between the application and GT user clocks retained their endpoint counts.
+
+The new bitstream passed two 5 s fibre smoke tests. `dual --csum --len 60
+--len1 9014 --seconds 5` ran at 99.99% of line rate in both directions and
+discarded all 15,772,777 intentionally bad-checksum frames with TX insertion
+disabled. `--sfp 1 pause --peer --len 1514 --seconds 5` counted 210,158 PAUSE
+frames at both ends and zero data drops with automatic PAUSE enabled.
 
 - `CDC-1` and `CDC-15` include distributed statistics FIFO paths and the
   received PAUSE quanta. The FIFO reads are qualified by synchronized Gray

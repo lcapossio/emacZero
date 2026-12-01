@@ -62,19 +62,17 @@ set_property PACKAGE_PIN AM11 [get_ports {LED[7]}]
 set_property IOSTANDARD LVCMOS12 [get_ports {LED[*]}]
 
 # ---- GT user clocks ----
-# Vivado does not derive clocks on TXOUTCLK / RXOUTCLK of a directly
-# instantiated GTHE4_CHANNEL, so define both: 322.27 MHz (10.3125 Gb/s / 32,
-# PROGDIV 16 of the 5.15625 GHz QPLL0 clock). The BUFG_GT /1 and /2 outputs
-# (TX/RXUSRCLK, TX/RXUSRCLK2) are generated from them. TX (from the local
-# refclk) and RX (recovered) are plesiochronous: unrelated groups below, one
-# per port and direction.
-create_clock -name txoutclk0 -period 3.103 \
+# Rename the clocks Vivado derives on TXOUTCLK / RXOUTCLK. The nominal rate
+# is 322.27 MHz (10.3125 Gb/s / 32), and BUFG_GT divides it for the user
+# clocks. The recovered RX clocks still cross asynchronously to the TX and
+# application clocks, even though Vivado derives their nominal rates from QPLL0.
+create_generated_clock -name txoutclk0 \
     [get_pins -hierarchical -filter {NAME =~ u_port0/*u_gthe4_channel/TXOUTCLK}]
-create_clock -name rxoutclk0 -period 3.103 \
+create_generated_clock -name rxoutclk0 \
     [get_pins -hierarchical -filter {NAME =~ u_port0/*u_gthe4_channel/RXOUTCLK}]
-create_clock -name txoutclk1 -period 3.103 \
+create_generated_clock -name txoutclk1 \
     [get_pins -hierarchical -filter {NAME =~ u_port1/*u_gthe4_channel/TXOUTCLK}]
-create_clock -name rxoutclk1 -period 3.103 \
+create_generated_clock -name rxoutclk1 \
     [get_pins -hierarchical -filter {NAME =~ u_port1/*u_gthe4_channel/RXOUTCLK}]
 
 # ---- Clock domains ----
@@ -95,7 +93,9 @@ set clk_app [get_clocks -of_objects [get_pins u_app_mmcm/CLKOUT0]]
 set clk_50  [get_clocks -of_objects [get_pins u_clk_50_buf/O]]
 set gt_usr  [get_clocks -include_generated_clocks {txoutclk0 rxoutclk0 txoutclk1 rxoutclk1}]
 set_clock_groups -asynchronous -group [get_clocks tck_bscan]
-set_clock_groups -asynchronous -group [get_clocks -include_generated_clocks sfp_refclk]
+# Cut the reference-clock meter domain alone. Including generated clocks
+# here would also cut the GT user-clock paths with datapath bounds below.
+set_clock_groups -asynchronous -group [get_clocks sfp_refclk]
 set_clock_groups -asynchronous -group $clk_50
 set_clock_groups -asynchronous \
     -group [get_clocks -include_generated_clocks {txoutclk0 rxoutclk0}] \
