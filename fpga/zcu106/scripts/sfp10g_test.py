@@ -281,9 +281,11 @@ class Board:
         self.write(v)
 
     def pulse(self, bit, hold=0.01, sfps=None):
-        self.set_bit(bit, True, sfps)
-        time.sleep(hold)
-        self.set_bit(bit, False, sfps)
+        try:
+            self.set_bit(bit, True, sfps)
+            time.sleep(hold)
+        finally:
+            self.set_bit(bit, False, sfps)
 
     def set_field(self, lsb, width, value, sfps=None):
         v = self.ctrl
@@ -832,25 +834,37 @@ def cmd_pause(b, args):
     sender = 1 - receiver if args.peer else receiver
     ports = list(range(PORTS)) if args.peer else [receiver]
     loopback = "none" if args.peer else args.loopback
-    b.set_bit(B_GEN, False, ports)
-    time.sleep(0.01)
-    b.set_bit(B_SERVICE, False, ports)
-    b.set_bit(B_MAC, True, ports)
-    b.set_bit(B_SWEEP, False, ports)
-    b.set_bit(B_UDP, False, ports)
-    b.set_field(0, 3, LOOPBACK[loopback], ports)
-    b.set_field(64, 16, args.len, ports)
-    b.set_field(24, 8, 0, ports)
-    b.set_field(B_THROTTLE, 4, 0, ports)
+    # AUTO latches its active settings on enable. The readable settings can
+    # differ, so a running configuration cannot be restored from CSR reads.
     saved_ctrl = {}
-    saved_cfg = {}
     try:
         for port in ports:
             b.sfp = port
-            saved_ctrl[port] = b.csr(R_PAUSE_CTRL) & (P_RX_EN | P_AUTO)
-            b.csr(R_PAUSE_CTRL, 0)
+            ctrl = b.csr(R_PAUSE_CTRL)
+            if ctrl & P_AUTO:
+                raise SystemExit("SFP%d: disable automatic PAUSE before testing" % port)
+            saved_ctrl[port] = ctrl & P_RX_EN
         b.sfp = receiver
         saved_cfg = {addr: b.csr(addr) for addr in (R_PAUSE_Q, R_XOFF, R_XON, R_REFRESH)}
+    finally:
+        b.sfp = receiver
+
+    cfg_changed = False
+    try:
+        b.set_bit(B_GEN, False, ports)
+        time.sleep(0.01)
+        b.set_bit(B_SERVICE, False, ports)
+        b.set_bit(B_MAC, True, ports)
+        b.set_bit(B_SWEEP, False, ports)
+        b.set_bit(B_UDP, False, ports)
+        b.set_field(0, 3, LOOPBACK[loopback], ports)
+        b.set_field(64, 16, args.len, ports)
+        b.set_field(24, 8, 0, ports)
+        b.set_field(B_THROTTLE, 4, 0, ports)
+        for port in ports:
+            b.sfp = port
+            b.csr(R_PAUSE_CTRL, 0)
+        b.sfp = receiver
         b.set_field(B_THROTTLE, 4, args.throttle)
         b.pulse(B_RXRST, sfps=ports)
         if wait_lock(b, sfps=ports) is None:
@@ -873,6 +887,7 @@ def cmd_pause(b, args):
         # automatic PAUSE
         flen = args.len + 24        # with FCS, preamble and gap
         xoff = RX_FIFO_BYTES - 8 - 4 * flen - 1024
+        cfg_changed = True
         b.csr(R_PAUSE_Q, args.quanta)
         b.csr(R_XOFF, xoff)
         b.csr(R_XON, xoff // 2)
@@ -890,7 +905,7 @@ def cmd_pause(b, args):
             b.sfp = port
             b.mac_clear()
             b.csr(R_PAUSE_RX, 0)
-        secs, sent = run_gen(b, args.seconds, "mac_gen_frames", sfps=ports)
+        _, sent = run_gen(b, args.seconds, "mac_gen_frames", sfps=ports)
         fields = b.read_all()
         counters, prx, ptx = {}, {}, {}
         for port in ports:
@@ -902,7 +917,7 @@ def cmd_pause(b, args):
         b.set_bit(B_GEN, False, ports)
         b.set_field(B_THROTTLE, 4, 0, ports)
         b.sfp = receiver
-        if receiver in saved_ctrl:
+        if cfg_changed:
             b.csr(R_PAUSE_CTRL, 0)
             for addr, value in saved_cfg.items():
                 b.csr(addr, value)
@@ -910,15 +925,12 @@ def cmd_pause(b, args):
             b.sfp = port
             b.csr(R_PAUSE_CTRL, ctrl)
         b.sfp = receiver
-    beats = (args.len + 7) // 8
-    cap = (16 - args.throttle) / 16 * 200e6 / beats
-    pps = sent[sender] / secs
-    print("  XOFF %d XON %d quanta %d: sent %d frames in %.2f s, %.4f Mpps. The "
-          "throttled checker takes at most %.4f Mpps (%.1f%%); %d PAUSE frames "
-          "sent, %d received"
-          % (xoff, xoff // 2, args.quanta, sent[sender], secs, pps / 1e6, cap / 1e6,
-             100 * pps / cap, ptx[receiver], prx[sender]))
+    print("  XOFF %d XON %d quanta %d, %d data frames toward throttled SFP%d"
+          % (xoff, xoff // 2, args.quanta, sent[sender], receiver))
     ok = ptx[receiver] > 0
+    if args.peer and (ptx[sender] != 0 or prx[receiver] != 0):
+        print("  FAIL: unexpected PAUSE from unthrottled SFP%d" % sender)
+        ok = False
     for port in ports:
         peer = 1 - port if args.peer else port
         f, c = fields[port], counters[port]

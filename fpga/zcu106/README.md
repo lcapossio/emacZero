@@ -467,15 +467,18 @@ for `--seconds` every frame must arrive good and in order with no RX_DROP.
 PAUSE_TX_CNT must equal PAUSE_RX_CNT and be nonzero, TX_FRAMES and RX_FRAMES
 must count the PAUSE frames too, and RX_DISCARD must equal PAUSE_RX_CNT: the
 lane's MAC has the multicast hash filter with an empty table, so PAUSE
-frames stop at the filter. It prints the frame rate against what the
-throttled checker can take. The transmitter keeps sending during a near-end
-loopback, so run it on a port whose fibre is not on a switch.
+frames stop at the filter. The test reports frame and PAUSE counts. The
+transmitter keeps sending during a near-end loopback, so run it on a port
+whose fibre is not on a switch.
 
 `pause --peer` sends data in both directions over the same SFP0 to SFP1
 duplex fibre as `dual`. The `--sfp` receiver is throttled and sends automatic
 PAUSE frames. Its peer honours PAUSE while continuing to receive data.
-The test compares the PAUSE counts across the link and requires complete,
-in-order delivery and zero RX drops in both directions with PAUSE enabled.
+Only the throttled receiver may send PAUSE. The test compares the PAUSE
+counts across the link and requires complete, in-order delivery and zero RX
+drops in both directions with PAUSE enabled. Both variants require automatic
+PAUSE to be disabled on the tested ports before starting. They restore the
+prior PAUSE register settings and leave the generators stopped in test mode.
 
 `service` puts the `--sfp` port in service mode, for a fibre to a 10G
 switch with a PC on it. The port's `eth_mac_sys_10g` then carries the demo
@@ -562,6 +565,12 @@ losses.
   sent 576,156 PAUSE frames and SFP0 received all of them. SFP0 to SFP1
   delivered all 5,476,585 data frames and SFP1 to SFP0 all 11,287,923, with
   zero frame errors, drops, sequence gaps or lock losses.
+
+The updated `pause` command passed again on 2026-12-01 with 1514-byte
+frames and PAUSE enabled for 10 s. In SFP1 PMA loopback it counted 439,898
+PAUSE frames sent and received. In peer mode with SFP0 throttled, SFP0 sent
+419,060 PAUSE frames and SFP1 received all of them, with zero PAUSE frames
+in the reverse direction. Both tests had zero data drops with PAUSE enabled.
 
 Tested on the board, two ports (2026-11-27, 10GBASE-SR SFP+ in cages 0
 and 1, one duplex fibre between them), every run checked frame by frame by
