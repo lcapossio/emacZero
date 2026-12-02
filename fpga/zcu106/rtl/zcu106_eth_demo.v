@@ -30,7 +30,8 @@ module zcu106_eth_demo #(
     parameter [15:0] UDP_ECHO_PORT = 16'd9999,
     // Cycles from a blast trigger to the first frame. 1 s gives a plain
     // `iperf -u -s` time to start; 0 starts at once.
-    parameter [31:0] BLAST_START_DELAY = 32'd125_000_000
+    parameter [31:0] BLAST_START_DELAY = 32'd125_000_000,
+    parameter ENABLE_LOOP_TEST = 0
 ) (
     input  wire       clk,            // 125 MHz
     input  wire       rst_n,
@@ -69,7 +70,14 @@ module zcu106_eth_demo #(
     // Blast frames generated since reset or the last blast_frames_clear, to
     // compare with the MAC's TX frame count
     input  wire        blast_frames_clear,
-    output reg  [31:0] blast_frames
+    output reg  [31:0] blast_frames,
+
+    // Optional cable-free frame test. Select the mode while in reset.
+    input  wire        loop_mode,
+    input  wire        loop_start,
+    output wire        loop_done,
+    output wire        loop_failed,
+    output wire [31:0] loop_frames
 );
 
     // =========================================================================
@@ -90,6 +98,31 @@ module zcu106_eth_demo #(
 
     wire [7:0]  mac_tx_tdata;
     wire        mac_tx_tvalid, mac_tx_tready, mac_tx_tlast;
+    wire [7:0]  mac_rx_tdata;
+    wire        mac_rx_tvalid, mac_rx_tlast, mac_rx_terror, mac_rx_tsof;
+    wire [7:0]  loop_tx_data;
+    wire        loop_tx_valid, loop_tx_ready, loop_tx_last;
+    wire        loop_owns_tx = ENABLE_LOOP_TEST ? loop_mode : 1'b0;
+
+    generate
+        if (ENABLE_LOOP_TEST) begin : gen_loop
+            fmc_sgmii_loop_test #(.MAC(OUR_MAC)) u_test (
+                .clk(clk), .rst_n(rst_n), .start(loop_owns_tx && loop_start),
+                .tx_data(loop_tx_data), .tx_valid(loop_tx_valid),
+                .tx_ready(loop_tx_ready), .tx_last(loop_tx_last),
+                .rx_data(mac_rx_tdata), .rx_valid(loop_owns_tx && mac_rx_tvalid),
+                .rx_sof(mac_rx_tsof), .rx_last(mac_rx_tlast), .rx_error(mac_rx_terror),
+                .done(loop_done), .failed(loop_failed), .frames_passed(loop_frames)
+            );
+        end else begin : gen_no_loop
+            assign loop_tx_data = 8'd0;
+            assign loop_tx_valid = 1'b0;
+            assign loop_tx_last = 1'b0;
+            assign loop_done = 1'b0;
+            assign loop_failed = 1'b0;
+            assign loop_frames = 32'd0;
+        end
+    endgenerate
 
     // The blast has the lowest priority, so a pending ARP / ping / stats
     // reply already wins at the next frame boundary of a line-rate blast.
@@ -101,11 +134,11 @@ module zcu106_eth_demo #(
     ) u_tx_arb (
         .clk           (clk),
         .rst_n         (rst_n),
-        .arp_tx_active (1'b0),
-        .seq_tdata     (8'd0),
-        .seq_tvalid    (1'b0),
-        .seq_tready    (),
-        .seq_tlast     (1'b0),
+        .arp_tx_active (loop_owns_tx),
+        .seq_tdata     (loop_tx_data),
+        .seq_tvalid    (loop_tx_valid),
+        .seq_tready    (loop_tx_ready),
+        .seq_tlast     (loop_tx_last),
         .arp_tdata     (arp_tx_tdata),
         .arp_tvalid    (arp_tx_tvalid),
         .arp_tready    (arp_tx_tready),
@@ -135,9 +168,6 @@ module zcu106_eth_demo #(
     // =========================================================================
     // Ethernet MAC (GMII mode)
     // =========================================================================
-    wire [7:0]  mac_rx_tdata;
-    wire        mac_rx_tvalid, mac_rx_tlast, mac_rx_terror, mac_rx_tsof;
-
     eth_mac_sys #(
         .PHY_INTERFACE ("GMII"),
         .MAX_FRAME     (9018),         // jumbo-capable (the old default)

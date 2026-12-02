@@ -1,5 +1,7 @@
 # ZCU106 SFP Demo (1000BASE-X)
 
+For the Opsero Ethernet FMC Max on HPC0, see the [SGMII target](#opsero-ethernet-fmc-max-sgmii).
+
 This directory runs emacZero on the AMD ZCU106 (`xczu7ev-ffvc1156-2-e`)
 through **SFP cage 0** at 1 Gb/s. It uses the MAC's `PHY_INTERFACE="GMII"`
 mode behind the AMD 1G/2.5G Ethernet PCS/PMA IP (1000BASE-X on a GTH
@@ -359,6 +361,115 @@ If LED 0 never lights, the I2C writes are not being acknowledged. If LED 0
 lights but LED 2 and LED 7 never do, the Si5328 is not producing 125 MHz.
 On the test board the loopback build's frequency meter read userclk2 at
 125.000 MHz with the Si5328 clock.
+
+## Opsero Ethernet FMC Max (SGMII)
+
+This target connects emacZero to port 0 of the OP080 on the ZCU106 HPC0
+connector (J5). The AMD PCS/PMA runs in SGMII MAC mode on GTH channel
+`X0Y14`, with a 125 MHz reference from the FMC. The DP83867 handles the
+1000BASE-T copper link. The bitstream supports 1 Gb/s full duplex and
+advertises only that mode. The other three PHYs are held in reset.
+[Opsero OP080 pinout](https://docs.opsero.com/op080/datasheet/pin-configuration/) ·
+[AMD ZCU106 guide, Table 3-38](https://docs.amd.com/api/khub/documents/FiJhhOVPF8Ijqstd8bPc6A/content#page=106) ·
+[AMD SGMII MAC mode](https://docs.amd.com/r/en-US/pg047-gig-eth-pcs-pma/Using-the-SGMII-MAC-Mode-to-Interface-to-an-External-BASE-T-PHY-with-SGMII-Interface)
+
+### Build and offline verification
+
+From the repository root with Vivado 2025.2:
+
+```bash
+git submodule update --init -- fcapz
+vivado -mode batch -source fpga/zcu106/scripts/build_zcu106_opsero_sgmii.tcl
+```
+
+The script prints the bitstream path under `build_zcu106_opsero_sgmii/`.
+The same directory contains routed timing, clock, bus-skew, CDC and DRC
+reports. The Vivado 2025.2 offline build on 2026-12-03 generated a
+bitstream with +2.291 ns setup slack, +0.010 ns hold slack, zero
+unconstrained internal endpoints, and zero DRC errors. The DRC report
+lists one warning for unloaded nets. The CDC report flags the combined
+asynchronous assertion of the GMII reset, which releases through three
+flip-flops, and crossings in the fcapz debug logic. The routed report
+retains the debug FIFO timing and skew bounds.
+
+The portable benches exercise the actual Clause 22 MDC/MDIO pins against a
+PHY model, the emacZero frame path in a GMII loop, and the SGMII traffic gate.
+Run each bench to completion before the next build or test.
+
+```bash
+iverilog -g2001 -s tb_fmc_sgmii_phy -o fmc_phy.vvp rtl/mdio_master.v fpga/zcu106/rtl/fmc_sgmii_phy.v sim/tb/tb_fmc_sgmii_phy.v
+vvp fmc_phy.vvp
+iverilog -g2001 -DSIM -I rtl -s tb_fmc_sgmii_datapath -o fmc_datapath.vvp -f rtl/eth_mac_sys.f -f rtl/eth_mac_sys_l3.f fpga/arty_a7/rtl/arp_responder.v fpga/arty_a7/rtl/arty_tx_arbiter.v fpga/zcu106/rtl/fmc_sgmii_loop_test.v fpga/zcu106/rtl/fmc_sgmii_link_gate.v fpga/zcu106/rtl/zcu106_eth_demo.v sim/tb/tb_fmc_sgmii_datapath.v
+vvp fmc_datapath.vvp
+```
+
+### Board preflight and PHY loopback
+
+The on-board loopback and switch results are pending.
+
+1. With the carrier powered off, fit the OP080 to HPC0/J5 and leave P0
+   uncabled. After power-on, confirm **VADJ = 1.8 V** using the ZCU106
+   system controller before programming. This is the voltage used by the
+   bitstream's `LVCMOS18` FMC pins. Both FMC regulator power-good signals
+   must assert before the design releases P0 reset. The MDIO sequencer
+   also enables DP83867 mirror mode for Rev A compatibility.
+   [ZCU106 VADJ control](https://docs.amd.com/api/khub/documents/FiJhhOVPF8Ijqstd8bPc6A/content#page=116) ·
+   [OP080 PHY programming](https://docs.opsero.com/op080/guides/programming/)
+2. Set the PL user DIP switch 0 high and program the bitstream with
+   `fpga/zcu106/scripts/program_zcu106.tcl`, passing the bitstream path
+   as its Tcl argument. Use a JTAG clock of 10 MHz or less. DIP0 high selects DP83867
+   near-end digital loopback with forced 1G SGMII. The test sends 1024
+   alternating 64- and 1518-byte Ethernet frames, verifies each returned
+   payload and frame boundary, and fails on FCS errors, missing frames,
+   or unexpected data. Use JTAG after the test stops.
+   [DP83867 loopback and register map](https://www.ti.com/lit/ds/symlink/dp83867e.pdf)
+
+```bash
+python fpga/zcu106/scripts/opsero_sgmii_status.py --expect loop
+```
+
+The status command reports PHY ID, power, and MDIO setup on fcapz USER2,
+PCS and loopback results on USER3, and MAC counters on USER4. It defaults
+to a local `hw_server` on port 3121 and accepts `--host` for a remote
+server. Use `--phy-only` if the GMII clock is unavailable.
+
+| PL LED | Signal |
+|--------|--------|
+| 0 | Both OP080 regulator power-good signals high |
+| 1 | PHY configuration readback passed |
+| 2 | PHY management error |
+| 3 | GMII reset released |
+| 4 | Traffic enabled |
+| 5 | Loopback test finished |
+| 6 | Loopback test failed |
+| 7 | Missing PCS clock enable during a frame |
+
+### One-port switch test
+
+Set DIP0 low to reset and reconfigure the PHY and PCS for normal operation.
+Connect only P0 to the switch and attach a wired gigabit host to the same
+isolated segment. Confirm 1 Gb/s full duplex on the switch and host. Give
+the host a static address on `192.168.137.0/24` such as `192.168.137.1`.
+The FPGA uses `192.168.137.200`. Ping it and run the mixed-payload UDP echo
+check. Then clear the MAC counters and record the pre-test status.
+
+```bash
+python fpga/zcu106/scripts/opsero_sgmii_status.py --expect switch
+ping 192.168.137.200
+python fpga/zcu106/scripts/sfp_perf_test.py --tests echo --count 1024
+python fpga/zcu106/scripts/opsero_sgmii_status.py --expect switch --clear-mac
+python fpga/zcu106/scripts/sfp_perf_test.py --tests duplex --strict --min-duplex-seconds 60 --count 5040000 --nic <interface>
+python fpga/zcu106/scripts/opsero_sgmii_status.py --expect switch --mac
+```
+
+The duplex test uses 1472-byte UDP payloads and checks endpoint sequence
+bounds, loss, reorder, and host NIC errors. It requires at least 99% of the
+theoretical wire rate, approximately 947.5 Mb/s of payload per direction.
+The burst is about 62 s at line rate to cover the demo's initial 1 s delay
+and still require 60 s of overlap. Check for zero increases in the FPGA
+MAC error and PCS receive-error counters. Use the UDP endpoint counters
+for throughput because the MAC byte CSRs saturate on a long run. Repeat
+the ping and echo check after disconnecting and reconnecting P0.
 
 ## Files
 
