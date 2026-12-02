@@ -23,10 +23,12 @@ Tests (--tests, comma separated; default rx,tx,duplex):
           each of 1518, 1024, 512, 256, 128 and 64 bytes, counted by the NIC.
           A host receive path has a frame-rate ceiling, so the small sizes
           show the host's limit rather than the link's.
+  echo    verify all returned payload bytes at small, mixed and MTU sizes.
 
 A packet the host stack sends out of order arrives late at the FPGA: the
 sink counts a sequence gap and then an out-of-order packet. The tx checks
 pass when every packet and byte arrived; reorders are reported, not failed.
+Use --strict for endpoint sequence, NIC error and 99% throughput checks.
 
 Line rate for 1472-byte UDP payloads is 81,274 frames/s, 957.1 Mb/s of UDP
 payload (987 Mb/s of Ethernet frames, 1000 Mb/s on the wire).
@@ -74,14 +76,15 @@ def nic_counters(nic):
     if not nic:
         return None
     if sys.platform.startswith("win"):
-        cmd = ("Get-NetAdapterStatistics -Name '%s' | Select-Object "
+        cmd = ("Get-NetAdapterStatistics -Name $env:EMACZERO_PERF_NIC | Select-Object "
                "ReceivedUnicastPackets,ReceivedBytes,ReceivedDiscardedPackets,"
                "ReceivedPacketErrors,SentUnicastPackets,SentBytes,"
-               "OutboundDiscardedPackets,OutboundPacketErrors | ConvertTo-Json" % nic)
+               "OutboundDiscardedPackets,OutboundPacketErrors | ConvertTo-Json")
         ps = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32",
                           "WindowsPowerShell", "v1.0", "powershell.exe")
         out = subprocess.run([ps, "-NoProfile", "-Command", cmd],
-                             capture_output=True, text=True, timeout=30)
+                             capture_output=True, text=True, timeout=30,
+                             env={**os.environ, "EMACZERO_PERF_NIC": nic})
         if out.returncode != 0 or not out.stdout.strip():
             raise RuntimeError("cannot read NIC counters for %r: %s" % (nic, out.stderr.strip()))
         d = json.loads(out.stdout)
@@ -138,9 +141,10 @@ def query_stats(board, command, timeout=1.0, tries=5):
 class BlastReceiver:
     """Trigger a blast from a bound socket and count what comes back."""
 
-    def __init__(self, board, port, count, payload, idle_timeout):
+    def __init__(self, board, port, count, payload, idle_timeout, strict=False):
         self.board, self.count, self.payload = board, count, payload
         self.idle_timeout = idle_timeout
+        self.strict = strict
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 64 << 20)
         self.sock.bind(("", port))
@@ -156,6 +160,8 @@ class BlastReceiver:
         recv_into = self.sock.recv_into
         n = nbytes = bad_len = gaps = ooo = 0
         expect = 0
+        first_seq = None
+        extra_packet = False
         t_first = t_last = None
         self.sock.settimeout(3.0)            # wait for the first datagram
         try:
@@ -170,23 +176,31 @@ class BlastReceiver:
                 nbytes += k
                 if k != self.payload:
                     bad_len += 1
+                if k < 4:
+                    continue
                 seq = (buf[0] << 24) | (buf[1] << 16) | (buf[2] << 8) | buf[3]
+                if first_seq is None:
+                    first_seq = seq
                 if seq != expect:
                     if seq > expect:
                         gaps += seq - expect
                     else:
                         ooo += 1
                 expect = seq + 1
+            if self.strict:
+                recv_into(buf)
+                extra_packet = True
         except socket.timeout:
             pass
         self.sock.close()
         secs = (t_last - t_first) if (t_first and t_last and t_last > t_first) else 0.0
         self.result = {"received": n, "bytes": nbytes, "bad_len": bad_len,
                        "seq_gaps": gaps, "out_of_order": ooo, "secs": secs,
-                       "last_seq": expect - 1}
+                       "first_seq": first_seq, "last_seq": expect - 1,
+                       "start": t_first, "end": t_last, "extra_packet": extra_packet}
 
 
-def report_rx(name, count, payload, r, nic_d):
+def report_rx(name, count, payload, r, nic_d, strict=False):
     ideal = line_rate_fps(payload)
     print("[%s] FPGA -> host, %d x %d-byte payload" % (name, count, payload))
     rate = r["received"] / r["secs"] if r["secs"] else 0
@@ -205,19 +219,27 @@ def report_rx(name, count, payload, r, nic_d):
         ok &= nic_d["rx_pkts"] >= count and nic_d["rx_err"] == 0
     else:
         ok &= r["received"] == count
+    if strict:
+        ok &= (r["received"] == count and r["seq_gaps"] == 0 and
+               r["first_seq"] == 0 and r["last_seq"] == count - 1 and
+               r["bytes"] == count * payload and not r["extra_packet"] and
+               rate >= 0.99 * ideal and
+               (nic_d is None or nic_d["rx_drop"] == 0))
+        if r["extra_packet"]:
+            print("  unexpected extra datagram after the burst")
     print("  %s" % ("PASS" if ok else "FAIL"))
     return ok
 
 
 def test_rx(args, payload, count):
     nic0 = nic_counters(args.nic)
-    rx = BlastReceiver(args.board, args.listen_port, count, payload, args.idle_timeout)
+    rx = BlastReceiver(args.board, args.listen_port, count, payload, args.idle_timeout, args.strict)
     th = threading.Thread(target=rx.run)
     th.start()
     rx.trigger()
     th.join()
     nic1 = nic_counters(args.nic)
-    return report_rx("rx", count, payload, rx.result, nic_delta(nic0, nic1))
+    return report_rx("rx", count, payload, rx.result, nic_delta(nic0, nic1), args.strict)
 
 
 def test_sweep(args):
@@ -270,12 +292,13 @@ def send_iperf(board, count, payload, mbps_limit, out):
             next_t += gap
             while time.perf_counter() < next_t:
                 pass
-    secs = time.perf_counter() - t0
+    end = time.perf_counter()
     sock.close()
-    out.update({"sent": sent, "errors": errors, "secs": secs})
+    out.update({"sent": sent, "errors": errors, "secs": end - t0,
+                "start": t0, "end": end})
 
 
-def report_tx(name, payload, s, st, nic_d):
+def report_tx(name, payload, s, st, nic_d, strict=False):
     ideal = line_rate_fps(payload)
     rate = s["sent"] / s["secs"] if s["secs"] else 0
     print("[%s] host -> FPGA, %d x %d-byte payload" % (name, s["sent"], payload))
@@ -294,6 +317,11 @@ def report_tx(name, payload, s, st, nic_d):
     # line-rate run is about 72 GB).
     ok = (lost == 0 and st["bytes"] == (s["sent"] * payload) & 0xFFFFFFFF
           and st["seq_gaps"] <= st["out_of_order"])
+    if strict:
+        ok &= (s["errors"] == 0 and st["seq_gaps"] == 0 and st["out_of_order"] == 0 and
+               st["first_seq"] == 0 and st["last_seq"] == s["sent"] - 1 and
+               rate >= 0.99 * ideal and
+               (nic_d is None or (nic_d["tx_err"] == 0 and nic_d["tx_drop"] == 0)))
     print("  %s" % ("PASS" if ok else "FAIL"))
     return ok
 
@@ -306,13 +334,13 @@ def test_tx(args):
     time.sleep(0.5)
     st = query_stats(args.board, "G")
     nic1 = nic_counters(args.nic)
-    return report_tx("tx", 1472, s, st, nic_delta(nic0, nic1))
+    return report_tx("tx", 1472, s, st, nic_delta(nic0, nic1), args.strict)
 
 
 def test_duplex(args):
     query_stats(args.board, "C")
     nic0 = nic_counters(args.nic)
-    rx = BlastReceiver(args.board, args.listen_port, args.count, 1472, args.idle_timeout)
+    rx = BlastReceiver(args.board, args.listen_port, args.count, 1472, args.idle_timeout, args.strict)
     th = threading.Thread(target=rx.run)
     th.start()
     rx.trigger()
@@ -323,13 +351,42 @@ def test_duplex(args):
     st = query_stats(args.board, "G")
     nic1 = nic_counters(args.nic)
     d = nic_delta(nic0, nic1)
-    ok_rx = report_rx("duplex", args.count, 1472, rx.result, d)
-    ok_tx = report_tx("duplex", 1472, s, st, d)
+    ok_rx = report_rx("duplex", args.count, 1472, rx.result, d, args.strict)
+    ok_tx = report_tx("duplex", 1472, s, st, d, args.strict)
+    overlap = 0.0
+    if rx.result["start"] is not None:
+        overlap = max(0.0, min(rx.result["end"], s["end"]) -
+                      max(rx.result["start"], s["start"]))
+    print("  duplex overlap: %.2f s" % overlap)
+    if overlap < args.min_duplex_seconds:
+        print("  FAIL: needed at least %.2f s of simultaneous traffic" % args.min_duplex_seconds)
+        return False
     return ok_rx and ok_tx
 
 
+def test_echo(args):
+    sizes = (18, 19, 29, 82, 210, 466, 978, 1471, 1472)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.settimeout(args.idle_timeout)
+        sock.connect((args.board, 9999))
+        for seq in range(args.count):
+            length = sizes[seq % len(sizes)]
+            payload = struct.pack("!I", seq) + bytes((seq + i) & 255 for i in range(length - 4))
+            sock.send(payload)
+            try:
+                reply = sock.recv(2048)
+            except socket.timeout:
+                print("[echo] missing response at packet %d (%d bytes)" % (seq, length))
+                return False
+            if reply != payload:
+                print("[echo] incorrect response at packet %d (%d bytes)" % (seq, length))
+                return False
+    print("[echo] %d mixed-size UDP payloads verified" % args.count)
+    return True
+
+
 def main():
-    ap = argparse.ArgumentParser(description="ZCU106 SFP0 1 Gb/s throughput test")
+    ap = argparse.ArgumentParser(description="ZCU106 1 Gb/s Ethernet demo throughput test")
     ap.add_argument("--board", default=BOARD_IP)
     ap.add_argument("--nic", default=None,
                     help="host interface facing the board, for NIC counters")
@@ -340,9 +397,19 @@ def main():
                     help="pace host -> FPGA payload rate (0 = as fast as possible)")
     ap.add_argument("--listen-port", type=int, default=LISTEN_PORT)
     ap.add_argument("--idle-timeout", type=float, default=1.0)
+    ap.add_argument("--strict", action="store_true",
+                    help="require intact endpoint sequences, zero NIC errors/drops and >= 99%% wire rate")
+    ap.add_argument("--min-duplex-seconds", type=float, default=0.0,
+                    help="minimum overlap of transmit and receive during the duplex test")
     args = ap.parse_args()
+    if not 0 < args.count < 2**31:
+        ap.error("--count must be between 1 and 2147483647")
+    if args.min_duplex_seconds < 0 or args.idle_timeout <= 0 or args.tx_mbps < 0:
+        ap.error("invalid duration, timeout or TX rate")
 
     tests = [t.strip() for t in args.tests.split(",") if t.strip()]
+    if args.strict and any(t in ("rx", "tx", "duplex") for t in tests) and not args.nic:
+        ap.error("--strict throughput checks require --nic")
     print("Board %s, NIC %s, line rate at 1472 B: %.0f frames/s, %.1f Mb/s payload"
           % (args.board, args.nic or "(not read)", line_rate_fps(1472),
              mbps(line_rate_fps(1472) * 1472, 1.0)))
@@ -358,6 +425,8 @@ def main():
             results[t] = test_tx(args)
         elif t == "duplex":
             results[t] = test_duplex(args)
+        elif t == "echo":
+            results[t] = test_echo(args)
         else:
             ap.error("unknown test %r" % t)
         time.sleep(0.5)

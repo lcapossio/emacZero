@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Leonardo Capossio - bard0 design
+"""Read the OP080 PHY and SGMII link status over fcapz JTAG."""
+
+import argparse
+import json
+import sys
+
+from sfp_counters import EioController, WrongBuild, mac_session, retry, transport
+
+
+PHY_FIELDS = (
+    ("copper_ready", 1, 1), ("configured", 2, 1), ("fault", 3, 1),
+    ("loop_mode", 4, 1), ("phy_reset_n", 5, 1), ("power_good", 6, 2),
+    ("step", 8, 4), ("id1", 32, 16), ("id2", 48, 16),
+    ("bmsr", 64, 16), ("physts", 80, 16), ("last_mdio_read", 96, 16),
+)
+LINK_FIELDS = (
+    ("pcs_status", 0, 16), ("rx_error_cycles", 16, 32),
+    ("blast_frames", 48, 32), ("loop_frames", 80, 32),
+    ("gmii_reset_n", 112, 1), ("loop_mode", 113, 1), ("pcs_clk_en", 114, 1),
+    ("pcs_isolate", 115, 1), ("traffic_ready", 116, 1), ("ce_fault", 117, 1),
+    ("loop_done", 118, 1), ("loop_failed", 119, 1),
+)
+
+
+def read_probe(args, chain, width, marker, fields, mask=-1):
+    eio = EioController(transport(args), chain=chain)
+    try:
+        eio.connect()
+        if (eio.in_w, eio.out_w) != (width, 1):
+            raise WrongBuild(f"Unexpected USER{chain} probe width")
+        previous = None
+        for _ in range(12):
+            raw = eio.read_inputs()
+            if raw >> (width - 16) != marker:
+                raise WrongBuild(f"Unexpected USER{chain} board marker")
+            stable = raw & mask
+            if stable == previous:
+                return {name: (raw >> bit) & ((1 << count) - 1) for name, bit, count in fields}
+            previous = stable
+        raise RuntimeError(f"USER{chain} probe changed on every read; stop traffic before polling")
+    finally:
+        eio.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=3121)
+    parser.add_argument("--tap", default="xczu7.tap")
+    parser.add_argument("--phy-only", action="store_true", help="read USER2 without touching the MAC")
+    parser.add_argument("--mac", action="store_true", help="include the emacZero counters")
+    parser.add_argument("--clear-mac", action="store_true", help="clear MAC counters before reading them")
+    parser.add_argument("--expect", choices=("loop", "switch"), help="fail unless the specified mode is ready")
+    args = parser.parse_args()
+
+    if args.phy_only and (args.mac or args.clear_mac or args.expect):
+        parser.error("--phy-only cannot be combined with a MAC request or --expect")
+
+    try:
+        # The polling step and most recent MDIO result can change even on
+        # an idle link. Require the rest of the status to agree twice.
+        phy_mask = ~((0xffff << 96) | (0xf << 8))
+        phy = retry(read_probe, args, 2, 128, 0x1062, PHY_FIELDS, phy_mask)
+        status = {"phy": phy}
+        if not args.phy_only:
+            # RUDI fields can change every clock even when the link is idle.
+            link = retry(read_probe, args, 3, 160, 0x1063, LINK_FIELDS, ~0x007c)
+            status["link"] = link
+            if args.mac or args.clear_mac or args.expect == "loop":
+                if not link["gmii_reset_n"]:
+                    raise RuntimeError("GMII domain is held in reset; use --phy-only")
+                status["mac"] = retry(mac_session, args, args.clear_mac)
+    except (WrongBuild, RuntimeError, OSError) as error:
+        print(str(error), file=sys.stderr)
+        return 1
+
+    print(json.dumps(status, indent=2))
+    if args.expect:
+        ready = (phy["power_good"] == 3 and phy["configured"] and not phy["fault"] and
+                 link["traffic_ready"] and not link["ce_fault"])
+        if args.expect == "loop":
+            ready &= (phy["loop_mode"] and link["loop_mode"] and link["loop_done"] and
+                      not link["loop_failed"] and link["loop_frames"] == 1024 and
+                      not link["rx_error_cycles"] and not status["mac"]["rx_bad_frames"])
+        else:
+            ready &= not phy["loop_mode"] and not link["loop_mode"] and phy["copper_ready"]
+        if not ready:
+            print(f"Expected {args.expect} mode has not passed", file=sys.stderr)
+            return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
