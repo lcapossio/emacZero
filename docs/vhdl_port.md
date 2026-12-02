@@ -76,7 +76,7 @@ manifests use the 10G Verilog in this tree and run with `--strict`.
 | `eth_rs_10g` | default | 10% |
 | `axis_async_frame_fifo` | DATA_WIDTH/ADDR_WIDTH 3/2 and 2/3 in both drop modes, 1/1 (production sizes: L4 only) | 10% |
 | `csum_calc64` | TAG_W 2 and 1 | 10% |
-| `tx_csum_off64` | Updated RTL awaiting strict parity. BUF_ADDR_WIDTH 4 with META_ADDR_WIDTH 1, 2 and derived, and BUF_ADDR_WIDTH 5 passed before the metadata change. BUF_ADDR_WIDTH 3 exercises the new single-entry configuration. | 10% |
+| `tx_csum_off64` | BUF_ADDR_WIDTH 3, 4 with META_ADDR_WIDTH 1, 2 and derived, and 5 passed induction and the initial-state check. The single-entry case used proof-only name alignment. | 10% |
 | `eth_mac_10g_tx` | default | 10% |
 | `eth_mac_10g_rx` | default, MAX_FRAME_STD/JUMBO 16378/16382 and 1518/1000 | 10% |
 | `eth_pause_10g` | default, LEVEL_W/LEVEL_MAX of RX FIFO address widths 11, 12 and 3, LEVEL_W 17 with a LEVEL_MAX that truncates | 10% |
@@ -89,6 +89,28 @@ encoder's and decoder's control code tables; flop counts match.
 default values. L2 passed for `h_eth_rs_10g`, `h_eth_mac_10g_tx_loop`, and
 `h_eth_mac_10g_loop`. The flattened `h_eth_mac_sys_10g_loop` proof remains
 open. Both open flattened manifests run in strict parity CI.
+
+The 2026-12-02 runs used source revision `7653f14`, translateHDL `be0ba18`,
+GHDL 4.1.0, and YoWASP Yosys `0.63.0.0.post1107`. They ran one job at a
+time with a one-CPU quota, a 3 GiB RAM cap, and swap disabled. L0 and L1
+passed for all three modules. The full L2 attempts used `clk2fflogic` and
+an eight-minute cap per run.
+
+- `tx_csum_off64` closed all five L2 cases, including the initial-state
+  checks. For BUF_ADDR_WIDTH 3 the local proof paired Verilog `meta_mem[0]`
+  with VHDL `meta_mem` as the same single-entry state. That alignment is
+  local to the proof run and still needs to be wired into the stock CI
+  invocation. L4 passed at the default and BUF_ADDR_WIDTH 12, with cell
+  counts within 0.3%.
+- The flattened `eth_mac_sys_10g` proof timed out at TX and RX FIFO address
+  widths of 2. A separate full-model check found no counterexample in four
+  solver steps at those widths. A smaller proof of the integration logic
+  with child outputs shared between both sides also timed out.
+- The flattened `h_eth_mac_sys_10g_loop` proof timed out at OFFSET 0. A
+  separate proof closed for the harness state and wiring at offsets 0, 37
+  and 63. It gave both sides the same arbitrary MAC and PCS outputs and
+  compared the child inputs and harness outputs. This leaves the integrated
+  equivalence obligation open.
 
 ## L3 and board modules
 
