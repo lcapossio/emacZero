@@ -4,6 +4,29 @@
 # Run from the repository root.
 # vivado -mode batch -source fpga/zcu106/scripts/build_zcu106_opsero_rgmii.tcl
 
+proc require_rgmii_io_delays {ports clock direction min_delay max_delay} {
+    if {[llength $ports] != 5 || [llength $clock] != 1} {
+        error "Expected five RGMII $direction pins and one reference clock"
+    }
+    set path_side [expr {$direction eq "input" ? "from" : "to"}]
+    set delay_property [string toupper ${direction}_delay]
+    foreach port $ports {
+        foreach edge {rise fall} {
+            foreach bound {min max} expected [list $min_delay $max_delay] {
+                set path [get_timing_paths -quiet -max_paths 1 -delay_type $bound \
+                    -${edge}_${path_side} $clock -through $port]
+                if {![llength $path]} {
+                    error "Missing RGMII $edge $bound $direction timing path on $port"
+                }
+                set delay [get_property $delay_property $path]
+                if {$delay eq "" || abs($delay - $expected) > 0.001} {
+                    error "RGMII $edge $bound $direction delay on $port is '$delay', expected $expected ns"
+                }
+            }
+        }
+    }
+}
+
 set_param general.maxThreads 2
 set part xczu7ev-ffvc1156-2-e
 set top zcu106_opsero_rgmii_top
@@ -47,7 +70,9 @@ read_verilog [list \
     fcapz/rtl/fcapz_ejtagaxi_xilinx7.v \
     fcapz/rtl/fcapz_ejtagaxi_xilinxus.v \
 ]
+set rx_timing_xdc fpga/zcu106/constraints/opsero_rgmii_rx_timing.xdc
 read_xdc fpga/zcu106/constraints/opsero_rgmii.xdc
+read_xdc $rx_timing_xdc
 # Enable the vendor XPM FIFO timing constraints in this non-project flow.
 auto_detect_xpm
 synth_design -top $top -part $part -flatten_hierarchy rebuilt
@@ -65,10 +90,12 @@ if {$sample_rise eq "" || abs($sample_rise - 1.9) > 0.01} {
     error "Expected the PHY sampling edge at 1.9 ns, got $sample_rise ns"
 }
 set tx_bus [get_ports {RGMII_TXD[*] RGMII_TX_CTL}]
-set_output_delay -clock rgmii_phy_sample -max 1.2 $tx_bus
-set_output_delay -clock rgmii_phy_sample -min -1.0 $tx_bus
-set_output_delay -clock rgmii_phy_sample -clock_fall -add_delay -max 1.2 $tx_bus
-set_output_delay -clock rgmii_phy_sample -clock_fall -add_delay -min -1.0 $tx_bus
+set tx_max_delay 1.2
+set tx_min_delay -1.0
+set_output_delay -clock rgmii_phy_sample -max $tx_max_delay $tx_bus
+set_output_delay -clock rgmii_phy_sample -min $tx_min_delay $tx_bus
+set_output_delay -clock rgmii_phy_sample -clock_fall -add_delay -max $tx_max_delay $tx_bus
+set_output_delay -clock rgmii_phy_sample -clock_fall -add_delay -min $tx_min_delay $tx_bus
 
 # The asynchronous assertion only enters the reset synchronizer's CLR
 # pins. The synchronized release to the IDELAYCTRL remains timed.
@@ -137,9 +164,20 @@ if {$rx_setup < 0 || $rx_hold < 0} {
     set_property DELAY_VALUE $centered_delay $delays
     update_timing -full
 }
-write_checkpoint -force $outdir/post_route.dcp
 report_route_status -file $outdir/route_status.rpt
 report_utilization -file $outdir/utilization.rpt
+report_methodology -file $outdir/methodology.rpt
+report_cdc -details -file $outdir/cdc.rpt
+report_drc -file $outdir/drc.rpt
+
+# Vivado's diagnostics can replay the project XDC when a DCP is open.
+# Restore the RX constraints and verify every DDR edge on the live design
+# before recording the bitstream timing evidence.
+source $rx_timing_xdc
+update_timing
+require_rgmii_io_delays $rx_bus $rx_clock input $rx_min_delay $rx_max_delay
+require_rgmii_io_delays $tx_bus [get_clocks rgmii_phy_sample] output $tx_min_delay $tx_max_delay
+write_checkpoint -force $outdir/post_route.dcp
 report_clocks -file $outdir/clocks.rpt
 report_clock_interaction -file $outdir/clock_interaction.rpt
 check_timing -verbose -file $outdir/check_timing.rpt
@@ -149,9 +187,6 @@ report_timing -from $rx_bus -delay_type min_max \
 report_timing -to $tx_bus -delay_type min_max -max_paths 10 -file $outdir/rgmii_tx_timing.rpt
 report_pulse_width -warn_on_violation -file $outdir/pulse_width.rpt
 report_bus_skew -file $outdir/bus_skew.rpt
-report_methodology -file $outdir/methodology.rpt
-report_cdc -details -file $outdir/cdc.rpt
-report_drc -file $outdir/drc.rpt
 
 source [file join [file dirname [info script]] opsero_timing_signoff.tcl]
 require_opsero_timing $outdir/timing.rpt

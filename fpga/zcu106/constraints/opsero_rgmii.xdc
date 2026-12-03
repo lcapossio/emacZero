@@ -44,16 +44,7 @@ set_property PACKAGE_PIN AM10 [get_ports {LED[6]}]
 set_property PACKAGE_PIN AM11 [get_ports {LED[7]}]
 set_property IOSTANDARD LVCMOS12 [get_ports {LED[*]}]
 
-# Marvell MV-S107146-U0 Rev G Tables 173 and 175. Budget 0.2 ns each
-# for differential board trace delay between clock and data/control.
-# With the PHY RX delay on, data stays stable >=1.2 ns on each side
-# of RXC. Model changes after a capture edge and before the next one.
 create_clock -name rgmii_rxc -period 8.000 [get_ports RGMII_RXC]
-set rx_bus [get_ports {RGMII_RXD[*] RGMII_RX_CTL}]
-set_input_delay -clock rgmii_rxc -min 1.0 $rx_bus
-set_input_delay -clock rgmii_rxc -max 3.0 $rx_bus
-set_input_delay -clock rgmii_rxc -clock_fall -add_delay -min 1.0 $rx_bus
-set_input_delay -clock rgmii_rxc -clock_fall -add_delay -max 3.0 $rx_bus
 
 set_false_path -from [get_ports {CPU_RESET DIP_LOOP}]
 set_false_path -to [get_ports {LED[*] FMC_PHY_RESET_N[*]}]
