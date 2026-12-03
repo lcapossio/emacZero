@@ -159,6 +159,7 @@ module tb_fmc_rgmii_phy;
         if (configured || step != 7 || soft_reset_reads != 3)
             $fatal(1, "Stuck software reset did not fault after the poll budget");
         $display("PASS: RGMII MDIO, delayed and stuck reset, link gating, loopback and recovery");
+        $display("ALL TESTS PASSED");
         $finish;
     end
 

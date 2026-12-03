@@ -11,6 +11,7 @@ and all Icarus testbenches.
 Usage:
   python build_and_test.py              # run all tests
   python build_and_test.py --sim-only   # same (kept for compatibility)
+  python build_and_test.py --opsero-only # portable ZCU106 Opsero checks
 """
 
 import argparse
@@ -58,7 +59,7 @@ def fail(msg):
 def run_cmd(cmd, cwd=None, timeout=None):
     try:
         r = subprocess.run(
-            cmd, shell=True, cwd=cwd, timeout=timeout,
+            cmd, shell=isinstance(cmd, str), cwd=cwd, timeout=timeout,
             capture_output=True, text=True, encoding="utf-8", errors="replace"
         )
         return r.returncode, r.stdout, r.stderr
@@ -589,6 +590,41 @@ def run_lint():
 # =============================================================================
 # Simulation
 # =============================================================================
+OPSERO_DATAPATH_SRCS = [
+    "fpga/arty_a7/rtl/arp_responder.v",
+    "fpga/arty_a7/rtl/arty_tx_arbiter.v",
+    "fpga/zcu106/rtl/fmc_sgmii_loop_test.v",
+    "fpga/zcu106/rtl/zcu106_eth_demo.v",
+]
+OPSERO_DATAPATH_ARGS = "-f rtl/eth_mac_sys.f -f rtl/eth_mac_sys_l3.f"
+OPSERO_TESTS = [
+    {
+        "name": "OPSERO-SGMII-PHY",
+        "srcs": ["rtl/mdio_master.v", "fpga/zcu106/rtl/fmc_sgmii_phy.v",
+                 "sim/tb/tb_fmc_sgmii_phy.v"],
+        "out": "sim/tb_fmc_sgmii_phy.vvp",
+    },
+    {
+        "name": "OPSERO-RGMII-PHY",
+        "srcs": ["rtl/mdio_master.v", "fpga/zcu106/rtl/fmc_rgmii_phy.v",
+                 "sim/tb/tb_fmc_rgmii_phy.v"],
+        "out": "sim/tb_fmc_rgmii_phy.vvp",
+    },
+    {
+        "name": "OPSERO-SGMII-DATAPATH",
+        "srcs": OPSERO_DATAPATH_SRCS + ["fpga/zcu106/rtl/fmc_sgmii_link_gate.v",
+                                      "sim/tb/tb_fmc_sgmii_datapath.v"],
+        "out": "sim/tb_fmc_sgmii_datapath.vvp",
+        "iverilog_args": f"{OPSERO_DATAPATH_ARGS} -s tb_fmc_sgmii_datapath",
+    },
+    {
+        "name": "OPSERO-RGMII-DATAPATH",
+        "srcs": OPSERO_DATAPATH_SRCS + ["sim/tb/tb_fmc_rgmii_datapath.v"],
+        "out": "sim/tb_fmc_rgmii_datapath.vvp",
+        "iverilog_args": f"{OPSERO_DATAPATH_ARGS} -s tb_fmc_rgmii_datapath",
+    },
+]
+
 TESTS = [
     {
         "name": "CRC32",
@@ -1084,7 +1120,7 @@ TESTS = [
         "out": "sim/tb_zcu106_perf.vvp",
         "sim_timeout": 1200,
     },
-]
+] + OPSERO_TESTS
 
 
 def _sim_result(name, rc, combined):
@@ -1110,13 +1146,13 @@ def _sim_result(name, rc, combined):
     return False
 
 
-def run_simulation():
+def run_simulation(tests=TESTS):
     header("PHASE 1: Simulation (Icarus Verilog)")
     all_pass = True
     run_dir = os.path.join(PROJECT_DIR, "sim", f".run_{os.getpid()}")
     os.makedirs(run_dir, exist_ok=True)
 
-    for t in TESTS:
+    for t in tests:
         srcs = " ".join(os.path.join(PROJECT_DIR, s) for s in t["srcs"])
         out_name = os.path.basename(t["out"])
         out = os.path.join(run_dir, out_name)
@@ -1133,8 +1169,9 @@ def run_simulation():
             continue
 
         sim_timeout = t.get("sim_timeout", 60)
+        # Launch vvp directly so a timeout stops the simulator on Windows.
         rc, stdout, stderr = run_cmd(
-            f'{VVP_BIN} "{out}"',
+            [VVP_BIN, out],
             cwd=run_dir, timeout=sim_timeout
         )
 
@@ -1146,6 +1183,19 @@ def run_simulation():
     else:
         print(f"\n  {C.RED}{C.BOLD}Simulation failures detected.{C.END}")
     return all_pass
+
+
+def run_opsero_host_tests():
+    header("Opsero host tools (Python unittest)")
+    try:
+        result = subprocess.run(
+            [sys.executable, "-m", "unittest", "-v", "sim.test_opsero_perf", "sim.test_opsero_status"],
+            cwd=PROJECT_DIR, timeout=30,
+        )
+    except subprocess.TimeoutExpired:
+        fail("Opsero host tests timed out")
+        return False
+    return result.returncode == 0
 
 
 # The Phase 1 testbenches rerun on the VHDL port (rtl/vhdl/) in Vivado's mixed-
@@ -1469,10 +1519,18 @@ def run_cocotb_vhdl():
 def main():
     parser = argparse.ArgumentParser(description="emacZero — Build & Test")
     parser.add_argument("--sim-only", action="store_true", help="Run simulation only")
+    parser.add_argument("--opsero-only", action="store_true",
+                        help="Run the portable Opsero FPGA and host regressions")
     parser.add_argument("--impl", action="store_true",
                         help="Also implement rgmii_if on 7-series and "
                              "UltraScale+ parts (Vivado, about 10 minutes)")
     args = parser.parse_args()
+    if args.opsero_only:
+        if args.impl:
+            parser.error("--opsero-only cannot be combined with --impl")
+        sim_ok = run_simulation(OPSERO_TESTS)
+        host_ok = run_opsero_host_tests()
+        sys.exit(0 if sim_ok and host_ok else 1)
 
     print(f"{C.BOLD}")
     print("  +----------------------------------------------+")
@@ -1486,6 +1544,7 @@ def main():
     elab_ok = run_vivado_elab()
     ghdl_ok = run_ghdl_lint()
     sim_ok = run_simulation()
+    host_ok = run_opsero_host_tests()
     vhdl_sim_ok = run_vhdl_xsim()
     vendor_ok = run_vendor_ddr_sims()
     cocotb_ok = run_cocotb()
@@ -1493,7 +1552,7 @@ def main():
     impl_ok = run_rgmii_impl() if args.impl else True
 
     if (version_ok and lint_ok and verilator_ok and elab_ok and ghdl_ok
-            and sim_ok and vhdl_sim_ok and vendor_ok and cocotb_ok and cocotb_vhdl_ok
+            and sim_ok and host_ok and vhdl_sim_ok and vendor_ok and cocotb_ok and cocotb_vhdl_ok
             and impl_ok):
         print(f"\n{C.GREEN}{C.BOLD}All tests passed.{C.END}")
         sys.exit(0)

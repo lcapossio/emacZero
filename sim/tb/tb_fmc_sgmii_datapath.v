@@ -107,6 +107,7 @@ module tb_fmc_sgmii_datapath;
         wait (loop_done);
         if (!loop_failed || loop_frames != 0) $fatal(1, "Missing frame accepted");
         $display("PASS: SGMII speed/link/CE gate and MAC loopback, corruption and timeout");
+        $display("ALL TESTS PASSED");
         $finish;
     end
 

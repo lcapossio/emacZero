@@ -163,6 +163,7 @@ module tb_fmc_sgmii_phy;
         wait (fault);
         if (configured || copper_ready) $fatal(1, "Missing PHY accepted");
         $display("PASS: FMC PHY setup, link poll, digital loopback, restore and missing PHY");
+        $display("ALL TESTS PASSED");
         $finish;
     end
 

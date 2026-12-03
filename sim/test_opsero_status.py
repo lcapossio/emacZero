@@ -4,11 +4,18 @@ import contextlib
 import io
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "fpga" / "zcu106" / "scripts"
-with patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
+# The command's decisions can be tested without the fcapz checkout or a JTAG
+# server. A single attempt is enough for the scripted probe responses.
+COUNTERS = SimpleNamespace(EioController=Mock(), WrongBuild=RuntimeError,
+                           mac_session=Mock(), retry=lambda fn, *args: fn(*args),
+                           transport=Mock())
+with (patch.object(sys, "path", [str(SCRIPTS), *sys.path]),
+      patch.dict(sys.modules, sfp_counters=COUNTERS)):
     import opsero_sgmii_status as status
 
 

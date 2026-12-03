@@ -70,6 +70,7 @@ module tb_fmc_rgmii_datapath;
         wait (done);
         if (failed || frames != 4) $fatal(1, "RGMII RX did not recover after reset");
         $display("PASS: RGMII DDR/FCS loopback, corrupt frame and stopped RXC recovery");
+        $display("ALL TESTS PASSED");
         $finish;
     end
 
