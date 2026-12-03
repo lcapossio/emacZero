@@ -386,7 +386,9 @@ vivado -mode batch -source fpga/zcu106/scripts/build_zcu106_opsero_sgmii.tcl
 
 The script prints the bitstream path under `build_zcu106_opsero_sgmii/`.
 The same directory contains routed timing, clock, bus-skew, CDC and DRC
-reports. The Vivado 2025.2 offline build on 2026-12-03 generated a
+reports. The SGMII and RGMII builds both require setup, hold, pulse width,
+and internal clock coverage checks to pass before generating a bitstream.
+The Vivado 2025.2 offline build on 2026-12-03 generated a
 bitstream with +2.291 ns setup slack, +0.010 ns hold slack, zero
 unconstrained internal endpoints, and zero DRC errors. The DRC report
 lists one warning for unloaded nets. The CDC report flags the combined
@@ -417,23 +419,28 @@ The on-board loopback and switch results are pending.
    also enables DP83867 mirror mode for Rev A compatibility.
    [ZCU106 VADJ control](https://docs.amd.com/api/khub/documents/FiJhhOVPF8Ijqstd8bPc6A/content#page=116) ·
    [OP080 PHY programming](https://docs.opsero.com/op080/guides/programming/)
-2. Set the PL user DIP switch 0 high and program the bitstream with
-   `fpga/zcu106/scripts/program_zcu106.tcl`, passing the bitstream path
-   as its Tcl argument. Use a JTAG clock of 10 MHz or less. DIP0 high selects DP83867
-   near-end digital loopback with forced 1G SGMII. The test sends 1024
-   alternating 64- and 1518-byte Ethernet frames, verifies each returned
-   payload and frame boundary, and fails on FCS errors, missing frames,
+2. Set the PL user DIP switch 0 high. In Vivado Hardware Manager, match the
+   JTAG cable serial to the carrier checked above and copy its full target
+   string from `get_hw_targets` into the shell variable `target`. Program
+   with that target and a supported JTAG frequency of 10 MHz or less. DIP0
+   high selects DP83867 near-end digital loopback with forced 1G SGMII. The
+   test sends 1024 alternating 64- and 1518-byte Ethernet frames, verifies
+   each returned payload and frame boundary, and fails on FCS errors, missing frames,
    or unexpected data. Use JTAG after the test stops.
    [DP83867 loopback and register map](https://www.ti.com/lit/ds/symlink/dp83867e.pdf)
 
 ```bash
+vivado -mode batch -source fpga/zcu106/scripts/program_zcu106.tcl -tclargs path/to/zcu106_opsero_sgmii_top.bit "$target" 10000000
 python fpga/zcu106/scripts/opsero_sgmii_status.py --expect loop
 ```
 
 The status command reports PHY ID, power, and MDIO setup on fcapz USER2,
 PCS and loopback results on USER3, and MAC counters on USER4. It defaults
 to a local `hw_server` on port 3121 and accepts `--host` for a remote
-server. Use `--phy-only` if the GMII clock is unavailable.
+server. The fcapz transport selects by FPGA part name. Use a server that
+exposes only the selected ZCU106 and check the 10 MHz JTAG limit when
+reconnecting. Read the loopback result before clearing the MAC counters.
+Use `--phy-only` if the GMII clock is unavailable.
 
 | PL LED | Signal |
 |--------|--------|
@@ -465,8 +472,11 @@ python fpga/zcu106/scripts/opsero_sgmii_status.py --expect switch --mac
 ```
 
 The duplex test uses 1472-byte UDP payloads and checks endpoint sequence
-bounds, loss, reorder, and host NIC errors. It requires at least 99% of the
-theoretical wire rate, approximately 947.5 Mb/s of payload per direction.
+bounds, loss, reordering, and traffic and error counts on the selected host
+NIC. It requires at least 99% of the theoretical wire rate, approximately
+947.5 Mb/s of payload per direction. Host-to-FPGA timing runs until the
+FPGA confirms receipt. The overlap is bounded by an initial FPGA receipt
+sample and the last host send in that direction.
 The burst is about 62 s at line rate to cover the demo's initial 1 s delay
 and still require 60 s of overlap. Check for zero increases in the FPGA
 MAC error and PCS receive-error counters. Use the UDP endpoint counters
@@ -501,9 +511,11 @@ vivado -mode batch -source fpga/zcu106/scripts/build_zcu106_opsero_rgmii.tcl
 
 Vivado prints the bitstream path under `build_zcu106_opsero_rgmii/`.
 The same build directory includes separate RGMII RX and TX setup and hold
-timing reports, as well as the design timing, CDC and DRC reports. A clean
-Vivado 2025.2 build met setup, hold, and pulse-width timing with no bitstream
-DRC errors. Worst RX setup and hold slack were +0.122 ns and +0.315 ns.
+timing reports, as well as the design timing, CDC and DRC reports. If the
+routed RX interface misses timing, the build centers the fixed input delays
+within the supported range and checks timing again. Vivado 2025.2 met setup,
+hold, and pulse-width timing with no bitstream DRC errors. Worst RX setup
+and hold slack were +0.341 ns and +0.337 ns.
 Worst TX setup and hold slack were +0.005 ns and +0.402 ns.
 
 Run the MDIO and MAC loopback simulations from the repository root.
@@ -515,8 +527,9 @@ iverilog -g2001 -DSIM -I rtl -s tb_fmc_rgmii_datapath -o fmc_rgmii_datapath.vvp 
 vvp fmc_rgmii_datapath.vvp
 ```
 
-The PHY model checks the page select, skew readback and reset sequence,
-then tests speed rejection and recovery from loopback. The datapath bench
+The PHY model checks the page select, skew readback, delayed software
+reset, and timeout on a stuck reset. It also tests speed rejection and
+recovery from loopback. The datapath bench
 uses emacZero's DDR pins and validates correct frames, a corrupt frame,
 and recovery after RXC stops.
 
@@ -524,14 +537,17 @@ and recovery after RXC stops.
 
 Physical validation is pending. With the carrier powered off, fit the
 1.8 V card on HPC0 and leave P0 uncabled. After power-on confirm **VADJ =
-1.8 V**, set the PL user DIP0 high, and program the RGMII bitstream. Use
-JTAG at 10 MHz or less. The sequencer sets and verifies both PHY clock delays
-and 1 Gb/s loopback speed, then enables Marvell system-interface loopback.
+1.8 V**, set the PL user DIP0 high, and program the RGMII bitstream. Match
+the JTAG cable serial to this carrier and set `target` to its full Vivado
+target string as in the [SGMII preflight](#board-preflight-and-phy-loopback).
+Use JTAG at 10 MHz or less. The sequencer sets and verifies both PHY clock
+delays and 1 Gb/s loopback speed, then enables Marvell system-interface loopback.
 The test checks 1024 alternating 64- and 1518-byte frames through the FPGA
-and PHY. [ZCU106 VADJ control](https://docs.amd.com/api/khub/documents/FiJhhOVPF8Ijqstd8bPc6A/content#page=116)
+and PHY. Wait for PL LED 5 before reading the result.
+[ZCU106 VADJ control](https://docs.amd.com/api/khub/documents/FiJhhOVPF8Ijqstd8bPc6A/content#page=116)
 
 ```bash
-vivado -mode batch -source fpga/zcu106/scripts/program_zcu106.tcl -tclargs path/to/zcu106_opsero_rgmii_top.bit
+vivado -mode batch -source fpga/zcu106/scripts/program_zcu106.tcl -tclargs path/to/zcu106_opsero_rgmii_top.bit "$target" 10000000
 python fpga/zcu106/scripts/opsero_sgmii_status.py --interface rgmii --expect loop
 ```
 
