@@ -388,6 +388,8 @@ The script prints the bitstream path under `build_zcu106_opsero_sgmii/`.
 The same directory contains routed timing, clock, bus-skew, CDC and DRC
 reports. The SGMII and RGMII builds both require setup, hold, pulse width,
 and internal clock coverage checks to pass before generating a bitstream.
+Both also check the 8 ns bus-skew limit and complete pointer width for
+all 12 fcapz FIFO crossings.
 The Vivado 2025.2 offline build on 2026-12-03 generated a
 bitstream with +2.291 ns setup slack, +0.010 ns hold slack, zero
 unconstrained internal endpoints, and zero DRC errors. The DRC report
@@ -475,12 +477,15 @@ The duplex test uses 1472-byte UDP payloads and checks endpoint sequence
 bounds, loss, reordering, and traffic and error counts on the selected host
 NIC. It requires at least 99% of the theoretical wire rate, approximately
 947.5 Mb/s of payload per direction. Host-to-FPGA timing runs until the
-FPGA confirms receipt. The overlap is bounded by an initial FPGA receipt
-sample and the last host send in that direction.
+FPGA confirms receipt. For FPGA-to-host traffic, the test also uses the
+FPGA's packet timestamps and the trigger-to-last-receipt interval after
+allowing for the programmed start delay. These checks keep time spent in
+the host receive queue from inflating the measured rate or overlap.
 The burst is about 62 s at line rate to cover the demo's initial 1 s delay
 and still require 60 s of overlap. Check for zero increases in the FPGA
-MAC error and PCS receive-error counters. Use the UDP endpoint counters
-for throughput because the MAC byte CSRs saturate on a long run. Repeat
+MAC error counters and in SGMII `rx_error_cycles`, which counts GMII RX_ER
+while the traffic gate is open. Use the UDP endpoint counters for
+throughput because the MAC byte CSRs saturate on a long run. Repeat
 the ping and echo check after disconnecting and reconnecting P0.
 
 ## Opsero Ethernet FMC (RGMII)
@@ -511,12 +516,14 @@ vivado -mode batch -source fpga/zcu106/scripts/build_zcu106_opsero_rgmii.tcl
 
 Vivado prints the bitstream path under `build_zcu106_opsero_rgmii/`.
 The same build directory includes separate RGMII RX and TX setup and hold
-timing reports, as well as the design timing, CDC and DRC reports. If the
-routed RX interface misses timing, the build centers the fixed input delays
-within the supported range and checks timing again. Vivado 2025.2 met setup,
-hold, and pulse-width timing with no bitstream DRC errors. Worst RX setup
-and hold slack were +0.341 ns and +0.337 ns.
-Worst TX setup and hold slack were +0.005 ns and +0.402 ns.
+timing reports, as well as the design timing, CDC and DRC reports. Signoff
+checks the minimum and maximum delays on both clock edges for all five
+lanes in each direction. If the routed RX interface misses timing, the
+build centers the fixed input delays within the supported range and checks
+timing again. The 2026-12-03 Vivado 2025.2 build met setup, hold, and
+pulse-width timing with zero bitstream DRC errors. Worst RX setup and hold
+slack were +0.341 ns and +0.337 ns. Worst TX setup and hold slack were
++0.005 ns and +0.402 ns. All 12 FIFO crossings met the bus-skew limit.
 
 Run the MDIO and MAC loopback simulations from the repository root.
 
