@@ -119,15 +119,14 @@ def nic_delta(a, b):
 # --------------------------------------------------------------------------
 def query_stats(board, command, timeout=1.0, tries=5):
     for _ in range(tries):
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.settimeout(timeout)
-        try:
-            sock.sendto(command.encode("ascii"), (board, STATS_PORT))
-            data, _ = sock.recvfrom(256)
-        except socket.timeout:
-            continue
-        finally:
-            sock.close()
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(timeout)
+            sock.connect((board, STATS_PORT))
+            try:
+                sock.send(command.encode("ascii"))
+                data = sock.recv(256)
+            except socket.timeout:
+                continue
         if len(data) != 44 or data[:4] != b"IPS0" or data[40:44] != b"DONE":
             raise RuntimeError("unexpected stats reply: " + data.hex())
         f = struct.unpack("!7I I H H", data[4:40])
@@ -143,18 +142,25 @@ class BlastReceiver:
     """Trigger a blast from a bound socket and count what comes back."""
 
     def __init__(self, board, port, count, payload, idle_timeout, strict=False):
-        self.board, self.count, self.payload = board, count, payload
+        self.count, self.payload = count, payload
         self.idle_timeout = idle_timeout
         self.strict = strict
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 64 << 20)
-        self.sock.bind(("", port))
+        try:
+            self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 64 << 20)
+            self.sock.bind(("", port))
+            # The FPGA sources the burst from the trigger's destination
+            # port. Filter unrelated traffic in the OS at line rate.
+            self.sock.connect((board, TRIGGER_PORT))
+        except OSError:
+            self.sock.close()
+            raise
         self.port = port
         self.result = None
 
     def trigger(self):
         trig = struct.pack("!3sIHH", b"\x00\x00\x00", self.count, self.port, self.payload)
-        self.sock.sendto(trig, (self.board, TRIGGER_PORT))
+        self.sock.send(trig)
 
     def run(self):
         buf = bytearray(2048)
@@ -163,9 +169,10 @@ class BlastReceiver:
         expect = 0
         first_seq = None
         extra_packet = False
+        recv_error = None
         t_first = t_last = None
-        self.sock.settimeout(3.0)            # wait for the first datagram
         try:
+            self.sock.settimeout(3.0)        # wait for the first datagram
             while n < self.count:
                 k = recv_into(buf)
                 t = time.perf_counter()
@@ -193,17 +200,24 @@ class BlastReceiver:
                 extra_packet = True
         except socket.timeout:
             pass
-        self.sock.close()
+        except OSError as error:
+            recv_error = str(error)
+        finally:
+            self.sock.close()
         secs = (t_last - t_first) if (t_first and t_last and t_last > t_first) else 0.0
         self.result = {"received": n, "bytes": nbytes, "bad_len": bad_len,
                        "seq_gaps": gaps, "out_of_order": ooo, "secs": secs,
                        "first_seq": first_seq, "last_seq": expect - 1,
-                       "start": t_first, "end": t_last, "extra_packet": extra_packet}
+                       "start": t_first, "end": t_last, "extra_packet": extra_packet,
+                       "recv_error": recv_error}
 
 
 def report_rx(name, count, payload, r, nic_d, strict=False):
     ideal = line_rate_fps(payload)
     print("[%s] FPGA -> host, %d x %d-byte payload" % (name, count, payload))
+    if r.get("recv_error") is not None:
+        print("  FAIL to receive the burst: %s" % r["recv_error"])
+        return False
     timed_frames, timed_bytes = r["received"], r["bytes"]
     if strict and timed_frames:
         # The first receipt marks the start of the measured interval.
@@ -242,8 +256,10 @@ def test_rx(args, payload, count):
     rx = BlastReceiver(args.board, args.listen_port, count, payload, args.idle_timeout, args.strict)
     th = threading.Thread(target=rx.run)
     th.start()
-    rx.trigger()
-    th.join()
+    try:
+        rx.trigger()
+    finally:
+        th.join()
     nic1 = nic_counters(args.nic)
     return report_rx("rx", count, payload, rx.result, nic_delta(nic0, nic1), args.strict)
 
@@ -385,9 +401,9 @@ def test_duplex(args):
     rx = BlastReceiver(args.board, args.listen_port, args.count, 1472, args.idle_timeout, args.strict)
     th = threading.Thread(target=rx.run)
     th.start()
-    rx.trigger()
     s = {}
     try:
+        rx.trigger()
         send_iperf(args.board, args.count, 1472, args.tx_mbps, s,
                    observe_start=args.idle_timeout if args.strict else None)
         if args.strict:
