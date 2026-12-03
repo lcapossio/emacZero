@@ -131,7 +131,7 @@ def query_stats(board, command, timeout=1.0, tries=5):
             raise RuntimeError("unexpected stats reply: " + data.hex())
         f = struct.unpack("!7I I H H", data[4:40])
         return {"packets": f[0], "bytes": f[1], "first_seq": f[2], "last_seq": f[3],
-                "seq_gaps": f[4], "out_of_order": f[5]}
+                "seq_gaps": f[4], "out_of_order": f[5], "final_packets": f[6]}
     raise RuntimeError("no stats reply from %s:%d" % (board, STATS_PORT))
 
 
@@ -373,10 +373,13 @@ def report_tx(name, payload, s, st, nic_d, strict=False):
           and st["seq_gaps"] <= st["out_of_order"])
     if strict:
         ok &= (s["errors"] == 0 and st["seq_gaps"] == 0 and st["out_of_order"] == 0 and
+               st["final_packets"] == 0 and
                st["first_seq"] == 0 and st["last_seq"] == s["sent"] - 1 and
                rate >= 0.99 * ideal and
                nic_d is not None and nic_d["tx_pkts"] >= s["sent"] and
                nic_d["tx_err"] == 0 and nic_d["tx_drop"] == 0)
+        if st["final_packets"]:
+            print("  unexpected iperf final packets: %d" % st["final_packets"])
     print("  %s" % ("PASS" if ok else "FAIL"))
     return ok
 
