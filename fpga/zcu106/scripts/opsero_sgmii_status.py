@@ -66,6 +66,8 @@ def main():
 
     if args.phy_only and (args.mac or args.clear_mac or args.expect):
         parser.error("--phy-only cannot be combined with a MAC request or --expect")
+    if args.expect == "loop" and args.clear_mac:
+        parser.error("Omit --clear-mac when using --expect loop to preserve the original MAC counters")
 
     try:
         # The polling step and most recent MDIO result can change even on
