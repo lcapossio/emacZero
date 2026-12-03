@@ -3,7 +3,7 @@
 // =============================================================================
 // tb_zcu106_perf.v - ZCU106 demo throughput blocks at 1 Gb/s line rate
 //
-// zcu106_eth_demo on its GMII bus at 125 MHz, with the testbench as the host:
+// zcu106_eth_demo on GMII or RGMII at 125 MHz, with the testbench as the host:
 // it builds and sends frames itself (preamble, IPv4 checksum, FCS) and parses
 // every transmitted frame (FCS, inter-frame gap, iperf2 sequence). Checks:
 //   1. Blast, 1472-byte payload: every frame well formed and in sequence,
@@ -26,6 +26,19 @@
 
 module tb_zcu106_perf;
 
+`ifdef TB_OPSERO_RGMII
+    localparam PHY_INTERFACE = "RGMII";
+`else
+    localparam PHY_INTERFACE = "GMII";
+`endif
+
+    // Keep the existing GMII soak sizes. The DDR simulation needs more
+    // events per byte, so use shorter runs with the same checks for RGMII.
+    localparam FULL_BURST = PHY_INTERFACE == "RGMII" ? 40 : 400;
+    localparam MIN_BURST = PHY_INTERFACE == "RGMII" ? 150 : 1500;
+    localparam FULL_SINK = PHY_INTERFACE == "RGMII" ? 30 : 300;
+    localparam MIN_SINK = PHY_INTERFACE == "RGMII" ? 100 : 1000;
+
     reg clk = 1'b0;
     always #4 clk = ~clk;                       // 125 MHz
     reg rst_n = 1'b0;
@@ -34,6 +47,53 @@ module tb_zcu106_perf;
     reg        rx_dv = 1'b0;
     wire [7:0] txd;
     wire       tx_en, tx_er;
+    wire [7:0] gmii_txd;
+    wire       gmii_tx_en, gmii_tx_er;
+    wire       host_tx_clk;
+    wire [3:0] rgmii_rxd, rgmii_txd;
+    wire       rgmii_rx_ctl, rgmii_rxc, rgmii_tx_ctl, rgmii_txc;
+
+    generate
+        if (PHY_INTERFACE == "RGMII") begin : gen_phy
+            // The peer has its own clock phase. The PHY returns center-aligned
+            // DDR RX data and samples the FPGA's edge-aligned TX with a delay.
+            reg phy_clk = 1'b0;
+            initial begin
+                #1;
+                forever #4 phy_clk = ~phy_clk;
+            end
+            assign host_tx_clk = phy_clk;
+            reg [3:0] rx_high = 0;
+            reg rx_dv_hold = 0;
+            always @(posedge phy_clk) begin
+                rx_high <= rxd[7:4];
+                rx_dv_hold <= rx_dv;
+            end
+            assign #1 rgmii_rxd = phy_clk ? rxd[3:0] : rx_high;
+            assign #1 rgmii_rx_ctl = phy_clk ? rx_dv : rx_dv_hold;
+            assign #3 rgmii_rxc = phy_clk;
+
+            wire sample_clk;
+            assign #2 sample_clk = rgmii_txc;
+            reg [3:0] tx_low = 0;
+            reg tx_dv = 0, tx_dv_sample = 0, tx_error = 0;
+            reg [7:0] tx_byte = 0;
+            always @(posedge sample_clk) begin
+                tx_low <= rgmii_txd;
+                tx_dv <= rgmii_tx_ctl;
+            end
+            always @(negedge sample_clk) begin
+                tx_byte <= {rgmii_txd, tx_low};
+                tx_dv_sample <= tx_dv;
+                tx_error <= tx_dv ^ rgmii_tx_ctl;
+            end
+            assign {txd, tx_en, tx_er} = {tx_byte, tx_dv_sample, tx_error};
+        end else begin : gen_gmii
+            assign host_tx_clk = clk;
+            assign {rgmii_rxd, rgmii_rx_ctl, rgmii_rxc} = 6'd0;
+            assign {txd, tx_en, tx_er} = {gmii_txd, gmii_tx_en, gmii_tx_er};
+        end
+    endgenerate
 
     // MAC CSRs (AXI4-Lite)
     reg  [7:0]  awaddr = 8'd0, araddr = 8'd0;
@@ -44,16 +104,22 @@ module tb_zcu106_perf;
     wire [31:0] blast_frames;
 
     zcu106_eth_demo #(
-        .BLAST_START_DELAY (32'd0)
+        .BLAST_START_DELAY (32'd0), .ENABLE_LOOP_TEST(1),
+        .PHY_INTERFACE(PHY_INTERFACE)
     ) dut (
         .clk        (clk),
         .rst_n      (rst_n),
-        .gmii_txd   (txd),
-        .gmii_tx_en (tx_en),
-        .gmii_tx_er (tx_er),
+        .gmii_txd   (gmii_txd),
+        .gmii_tx_en (gmii_tx_en),
+        .gmii_tx_er (gmii_tx_er),
         .gmii_rxd   (rxd),
         .gmii_rx_dv (rx_dv),
         .gmii_rx_er (1'b0),
+        .clk_125_90 (clk),
+        .rgmii_rxd (rgmii_rxd), .rgmii_rx_ctl (rgmii_rx_ctl), .rgmii_rxc (rgmii_rxc),
+        .rgmii_txd (rgmii_txd), .rgmii_tx_ctl (rgmii_tx_ctl), .rgmii_txc (rgmii_txc),
+        .loop_mode (1'b0), .loop_start (1'b0),
+        .loop_done (), .loop_failed (), .loop_frames (),
         .rx_frame   (),
         .tx_frame   (),
         .s_axi_awaddr  (awaddr),
@@ -190,16 +256,16 @@ module tb_zcu106_perf;
         reg [31:0] c;
         begin
             c = 32'hFFFFFFFF;
-            @(negedge clk);
-            for (i = 0; i < 7; i = i + 1) begin rx_dv = 1'b1; rxd = 8'h55; @(negedge clk); end
-            rxd = 8'hD5; @(negedge clk);
+            @(negedge host_tx_clk);
+            for (i = 0; i < 7; i = i + 1) begin rx_dv = 1'b1; rxd = 8'h55; @(negedge host_tx_clk); end
+            rxd = 8'hD5; @(negedge host_tx_clk);
             for (i = 0; i < flen; i = i + 1) begin
-                rxd = f[i]; c = crc_byte(c, f[i]); @(negedge clk);
+                rxd = f[i]; c = crc_byte(c, f[i]); @(negedge host_tx_clk);
             end
             c = ~c;
-            for (i = 0; i < 4; i = i + 1) begin rxd = c[8*i +: 8]; @(negedge clk); end
+            for (i = 0; i < 4; i = i + 1) begin rxd = c[8*i +: 8]; @(negedge host_tx_clk); end
             rx_dv = 1'b0; rxd = 8'h00;
-            repeat (11) @(negedge clk);         // + the edge above = 12 idle
+            repeat (11) @(negedge host_tx_clk);  // + the edge above = 12 idle
         end
     endtask
 
@@ -227,12 +293,15 @@ module tb_zcu106_perf;
         end
     endtask
 
-    // ------------------------------------------------ DUT TX monitor (GMII)
+    // ------------------------------------------------ DUT TX monitor
     reg [7:0]  m [0:1599];
     integer    mlen = 0;
     reg        in_frame = 1'b0;
-    integer    cyc = 0, idle = 0;
+    integer    cyc = 0, idle = 0, previous_blast_gap = -1;
     always @(posedge clk) cyc <= cyc + 1;
+    integer    simultaneous_bytes = 0;
+    always @(posedge clk)
+        if (rx_dv && tx_en) simultaneous_bytes <= simultaneous_bytes + 1;
 
     // Blast accounting for the current run
     integer    b_frames = 0, b_bad = 0, b_seq_err = 0, b_len_err = 0;
@@ -254,11 +323,7 @@ module tb_zcu106_perf;
             if (!in_frame) begin
                 in_frame = 1'b1;
                 mlen = 0;
-                // Gap after a blast frame into another blast frame
-                if (last_was_blast && b_frames > 0) begin
-                    if (idle < 12)  b_ifg_short = b_ifg_short + 1;
-                    if (idle > 12)  b_long_gaps = b_long_gaps + 1;
-                end
+                previous_blast_gap = last_was_blast && b_frames > 0 ? idle : -1;
             end
             m[mlen] = txd;
             mlen = mlen + 1;
@@ -273,14 +338,19 @@ module tb_zcu106_perf;
                 for (k = 8; k < mlen - 4; k = k + 1) mc = crc_byte(mc, m[k]);
                 mc = ~mc;
                 last_was_blast = 1'b0;
-                if (m[7] != 8'hD5 || m[0] != 8'h55 ||
-                    {m[mlen-1], m[mlen-2], m[mlen-3], m[mlen-4]} != mc) begin
+                if (mlen < 72 || m[7] !== 8'hD5 || m[0] !== 8'h55 ||
+                    {m[mlen-1], m[mlen-2], m[mlen-3], m[mlen-4]} !== mc) begin
                     b_bad = b_bad + 1;
                     $display("  bad frame at %0d: len %0d", cyc, mlen);
                 end else if ({m[8+12], m[8+13]} == 16'h0800 && m[8+23] == 8'h11 &&
                              {m[8+34], m[8+35]} == 16'd9997) begin
                     // Blast frame: to us, from the DUT, iperf2 id in sequence
                     last_was_blast = 1'b1;
+                    // Measure the gap only between consecutive blast frames.
+                    if (previous_blast_gap >= 0 && previous_blast_gap < 12)
+                        b_ifg_short = b_ifg_short + 1;
+                    if (previous_blast_gap > 12)
+                        b_long_gaps = b_long_gaps + 1;
                     if (b_frames == 0) b_first = cyc - mlen;
                     b_last_end = cyc;
                     if ({m[8], m[9], m[10], m[11], m[12], m[13]} != HOST_MAC ||
@@ -320,12 +390,14 @@ module tb_zcu106_perf;
 
     task wait_blast;
         input integer n;
-        integer guard;
+        integer guard, max_cycles;
         begin
             guard = 0;
-            while (b_frames < n && guard < 20_000_000) begin
+            max_cycles = n * (42 + b_exp_plen + 4 + 8 + 12) + 10_000;
+            while (b_frames < n && guard < max_cycles) begin
                 @(posedge clk); guard = guard + 1;
             end
+            if (b_frames < n) $fatal(1, "Blast stalled after %0d of %0d frames", b_frames, n);
             repeat (2000) @(posedge clk);
         end
     endtask
@@ -350,19 +422,20 @@ module tb_zcu106_perf;
             while (st_replies == n0 && guard < 100000) begin
                 @(posedge clk); guard = guard + 1;
             end
+            if (st_replies == n0) $fatal(1, "No stats reply for command %c", cmd);
         end
     endtask
 
     integer i, e, n, sent;
     reg [31:0] rd;
-    integer t_q;
+    integer t_q, overlap_start;
     initial begin
         repeat (20) @(posedge clk);
         rst_n = 1'b1;
         repeat (200) @(posedge clk);
 
         // ---- 1. blast, 1472-byte payload ----
-        n = 400;
+        n = FULL_BURST;
         reset_blast_stats(1472);
         send_trigger(16'd5002, n, 16'd1472);
         wait_blast(n);
@@ -376,7 +449,7 @@ module tb_zcu106_perf;
         check(e >= 999000, "blast 1472: >= 99.9% of 1 Gb/s line rate");
 
         // ---- 2. blast, 18-byte payload (64-byte frames) ----
-        n = 1500;
+        n = MIN_BURST;
         reset_blast_stats(18);
         send_trigger(16'd5002, n, 16'd18);
         wait_blast(n);
@@ -391,54 +464,60 @@ module tb_zcu106_perf;
 
         // ---- 3. sink at line rate ----
         get_stats("C");
-        n = 300;
+        n = FULL_SINK;
         for (i = 0; i < n; i = i + 1) begin
             build_udp(16'd50000, 16'd5001, 1472, i);
             send_frame;
         end
-        n = 1000;
+        n = MIN_SINK;
         for (i = 0; i < n; i = i + 1) begin
-            build_udp(16'd50000, 16'd5001, 18, 300 + i);
+            build_udp(16'd50000, 16'd5001, 18, FULL_SINK + i);
             send_frame;
         end
         repeat (5000) @(posedge clk);
         get_stats("G");
         $display("sink: packets=%0d bytes=%0d gaps=%0d ooo=%0d",
                  st_packets, st_bytes, st_gaps, st_ooo);
-        check(st_packets == 1300 && st_bytes == 300 * 1472 + 1000 * 18 &&
+        check(st_packets == FULL_SINK + MIN_SINK && st_bytes == FULL_SINK * 1472 + MIN_SINK * 18 &&
               st_gaps == 0 && st_ooo == 0,
-              "sink: 300 x 1472 B and 1000 x 18 B at 12-byte IFG, all counted");
+              "sink: every maximum and minimum frame counted at 12-byte IFG");
 
         // ---- 4. full duplex ----
         get_stats("C");
-        n = 300;
+        n = FULL_SINK;
         reset_blast_stats(1472);
         send_trigger(16'd5002, n, 16'd1472);
-        sent = 0;
-        while (b_frames < n || sent < 300) begin
-            if (sent < 300) begin
-                build_udp(16'd50000, 16'd5001, 1472, sent);
-                send_frame;
-                sent = sent + 1;
-            end else begin
-                @(posedge clk);
-            end
+        // Let the trigger and first TX frame cross the datapath before
+        // starting the peer stream. Measure overlap once both can run.
+        t_q = 0;
+        while (tx_en !== 1'b1 && t_q < 10_000) begin
+            @(negedge clk); t_q = t_q + 1;
         end
+        if (tx_en !== 1'b1) $fatal(1, "Duplex burst did not start");
+        overlap_start = simultaneous_bytes;
+        for (sent = 0; sent < n; sent = sent + 1) begin
+            build_udp(16'd50000, 16'd5001, 1472, sent);
+            send_frame;
+        end
+        wait_blast(n);
         repeat (5000) @(posedge clk);
         e = eff_ppm(n, 1472);
         get_stats("G");
-        $display("duplex: blast %0d frames at %0d ppm, sink %0d packets gaps=%0d",
-                 b_frames, e, st_packets, st_gaps);
-        check(b_frames == n && b_bad == 0 && b_seq_err == 0 && e >= 999000,
+        $display("duplex: blast %0d frames at %0d ppm, sink %0d packets gaps=%0d, %0d byte times overlap",
+                 b_frames, e, st_packets, st_gaps, simultaneous_bytes - overlap_start);
+        check(b_frames == n && b_bad == 0 && b_seq_err == 0 && b_len_err == 0 &&
+              b_ifg_short == 0 && b_long_gaps == 0 && e >= 999000,
               "duplex: blast complete at >= 99.9% of line rate");
-        check(st_packets == 300 && st_gaps == 0 && st_ooo == 0,
-              "duplex: all 300 line-rate sink frames counted");
+        check(st_packets == n && st_bytes == n * 1472 && st_gaps == 0 && st_ooo == 0,
+              "duplex: all line-rate sink frames counted");
+        check(simultaneous_bytes - overlap_start >= n * (1472 + 42 + 4 + 8) * 98 / 100,
+              "duplex: both directions active during at least 98% of the frame byte times");
 
         // ---- 5. stats query answered during a blast ----
-        n = 400;
+        n = FULL_BURST;
         reset_blast_stats(1472);
         send_trigger(16'd5002, n, 16'd1472);
-        while (b_frames < 100) @(posedge clk);
+        while (b_frames < n / 4) @(posedge clk);
         t_q = st_replies;
         get_stats("G");
         check(st_replies == t_q + 1 && b_frames < n,
@@ -472,24 +551,20 @@ module tb_zcu106_perf;
         $display("TX_FRAME %0d, frames seen %0d; blast_frames %0d, blast frames seen %0d",
                  rd, tx_total, blast_frames, blast_total);
         check(rd == tx_total && blast_frames == blast_total,
-              "TX_FRAME = frames on GMII, blast_frames = blast frames");
+              "TX_FRAME = frames on the wire, blast_frames = blast frames");
         axi_write(8'h28, 32'd0);
         axi_read(8'h28, rd);
         check(rd == 0, "TX_FRAME cleared by a write");
 
-        if (fail == 0) begin
-            $display("PASS: %0d tests passed", pass);
-            $display("ALL TESTS PASSED");
-        end else begin
-            $display("FAIL: %0d passed, %0d failed", pass, fail);
-        end
+        if (fail != 0) $fatal(1, "%0d checks passed, %0d failed", pass, fail);
+        $display("PASS: %0d tests passed", pass);
+        $display("ALL TESTS PASSED");
         $finish;
     end
 
     initial begin
-        #400_000_000;
-        $display("FAIL: global timeout");
-        $finish;
+        #40_000_000;
+        $fatal(1, "Global timeout");
     end
 
 endmodule

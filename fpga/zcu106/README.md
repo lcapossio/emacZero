@@ -398,16 +398,17 @@ asynchronous assertion of the GMII reset, which releases through three
 flip-flops, and crossings in the fcapz debug logic. The routed report
 retains the debug FIFO timing and skew bounds.
 
-The portable benches exercise the actual Clause 22 MDC/MDIO pins against a
-PHY model, the emacZero frame path in a GMII loop, and the SGMII traffic gate.
-Run each bench to completion before the next build or test.
+Run the portable checks with Python and Icarus Verilog (`iverilog` and
+`vvp`) available on PATH.
 
 ```bash
-iverilog -g2001 -s tb_fmc_sgmii_phy -o fmc_phy.vvp rtl/mdio_master.v fpga/zcu106/rtl/fmc_sgmii_phy.v sim/tb/tb_fmc_sgmii_phy.v
-vvp fmc_phy.vvp
-iverilog -g2001 -DSIM -I rtl -s tb_fmc_sgmii_datapath -o fmc_datapath.vvp -f rtl/eth_mac_sys.f -f rtl/eth_mac_sys_l3.f fpga/arty_a7/rtl/arp_responder.v fpga/arty_a7/rtl/arty_tx_arbiter.v fpga/zcu106/rtl/fmc_sgmii_loop_test.v fpga/zcu106/rtl/fmc_sgmii_link_gate.v fpga/zcu106/rtl/zcu106_eth_demo.v sim/tb/tb_fmc_sgmii_datapath.v
-vvp fmc_datapath.vvp
+python build_and_test.py --opsero-only
 ```
+
+The runner executes one simulation at a time. It covers both Opsero PHYs
+over Clause 22 MDC/MDIO, MAC loopback and error handling, GMII and RGMII
+UDP throughput, and the Python status and throughput tools. The standard
+test suite also runs these checks.
 
 ### Board preflight and PHY loopback
 
@@ -525,20 +526,15 @@ pulse-width timing with zero bitstream DRC errors. Worst RX setup and hold
 slack were +0.341 ns and +0.337 ns. Worst TX setup and hold slack were
 +0.005 ns and +0.402 ns. All 12 FIFO crossings met the bus-skew limit.
 
-Run the MDIO and MAC loopback simulations from the repository root.
-
-```bash
-iverilog -g2001 -s tb_fmc_rgmii_phy -o fmc_rgmii_phy.vvp rtl/mdio_master.v fpga/zcu106/rtl/fmc_rgmii_phy.v sim/tb/tb_fmc_rgmii_phy.v
-vvp fmc_rgmii_phy.vvp
-iverilog -g2001 -DSIM -I rtl -s tb_fmc_rgmii_datapath -o fmc_rgmii_datapath.vvp -f rtl/eth_mac_sys.f -f rtl/eth_mac_sys_l3.f fpga/arty_a7/rtl/arp_responder.v fpga/arty_a7/rtl/arty_tx_arbiter.v fpga/zcu106/rtl/fmc_sgmii_loop_test.v fpga/zcu106/rtl/zcu106_eth_demo.v sim/tb/tb_fmc_rgmii_datapath.v
-vvp fmc_rgmii_datapath.vvp
-```
-
-The PHY model checks the page select, skew readback, delayed software
-reset, and timeout on a stuck reset. It also tests speed rejection and
-recovery from loopback. The datapath bench
-uses emacZero's DDR pins and validates correct frames, a corrupt frame,
+The [portable checks](#build-and-offline-verification) cover PHY page
+selection, skew readback, delayed and stuck reset, speed rejection, and
+recovery from loopback. The loopback bench also checks frame corruption
 and recovery after RXC stops.
+
+The UDP throughput bench runs in switch mode with a simulated peer at a
+separate RX clock phase. It checks MTU and minimum-sized frames, FCS, a
+12-byte inter-frame gap, overlapping TX and RX, and MAC and UDP counters
+through the RGMII DDR pins.
 
 ### RGMII board test
 

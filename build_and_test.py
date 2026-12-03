@@ -623,6 +623,20 @@ OPSERO_TESTS = [
         "out": "sim/tb_fmc_rgmii_datapath.vvp",
         "iverilog_args": f"{OPSERO_DATAPATH_ARGS} -s tb_fmc_rgmii_datapath",
     },
+    {
+        "name": "OPSERO-RGMII-PERF",
+        "srcs": OPSERO_DATAPATH_SRCS + ["sim/tb/tb_zcu106_perf.v"],
+        "out": "sim/tb_opsero_rgmii_perf.vvp",
+        "iverilog_args": f"{OPSERO_DATAPATH_ARGS} -s tb_zcu106_perf -DTB_OPSERO_RGMII",
+        "sim_timeout": 240,
+    },
+    {
+        "name": "ZCU106-PERF",
+        "srcs": OPSERO_DATAPATH_SRCS + ["sim/tb/tb_zcu106_perf.v"],
+        "out": "sim/tb_zcu106_perf.vvp",
+        "iverilog_args": f"{OPSERO_DATAPATH_ARGS} -s tb_zcu106_perf",
+        "sim_timeout": 1200,
+    },
 ]
 
 TESTS = [
@@ -1102,24 +1116,6 @@ TESTS = [
         "out": "sim/tb_zcu106_sfp_lb.vvp",
         "sim_timeout": 600,
     },
-    {
-        "name": "ZCU106-PERF",
-        "srcs": ["rtl/crc32.v", "rtl/async_fifo.v", "rtl/mii_if.v",
-                 "rtl/sync_fifo.v", "rtl/net/csum_calc.v", "rtl/eth_mac_rx.v", "rtl/eth_mac_tx.v",
-                 "rtl/eth_stats.v", "rtl/eth_pause_rx.v", "rtl/eth_pause.v", "rtl/axilite_regs.v", "rtl/mdio_master.v",
-                 "rtl/ddr_output.v", "rtl/ddr_input.v", "rtl/rgmii_if.v", "rtl/gmii_if.v",
-                 "rtl/gmii_cdc.v", "rtl/net/tx_csum_off.v",
-                 "rtl/mii_tx_saf.v", "rtl/eth_mac_sys.v",
-                 "rtl/net/net_rx.v", "rtl/net/icmp_echo.v", "rtl/net/udp_echo.v",
-                 "rtl/net/udp_blast.v", "rtl/net/udp_blast_trigger.v",
-                 "rtl/net/udp_iperf_sink.v", "rtl/net/udp_stats_reply.v",
-                 "fpga/arty_a7/rtl/arp_responder.v",
-                 "fpga/arty_a7/rtl/arty_tx_arbiter.v",
-                 "fpga/zcu106/rtl/zcu106_eth_demo.v",
-                 "sim/tb/tb_zcu106_perf.v"],
-        "out": "sim/tb_zcu106_perf.vvp",
-        "sim_timeout": 1200,
-    },
 ] + OPSERO_TESTS
 
 
@@ -1139,7 +1135,7 @@ def _sim_result(name, rc, combined):
         return True
     fail(f"{name}: simulation failed (rc={rc})")
     for line in combined.splitlines():
-        if "FAIL" in line or "PASS" in line or "Error" in line:
+        if any(marker in line for marker in ("FAIL", "PASS", "Error", "FATAL")):
             print(f"    {line.strip()}")
     if rc == -1:
         print(f"    (timeout or command not found)")
