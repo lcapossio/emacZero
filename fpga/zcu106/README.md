@@ -501,10 +501,10 @@ vivado -mode batch -source fpga/zcu106/scripts/build_zcu106_opsero_rgmii.tcl
 
 Vivado prints the bitstream path under `build_zcu106_opsero_rgmii/`.
 The same build directory includes separate RGMII RX and TX setup and hold
-timing reports, as well as the design timing, CDC and DRC reports. In Vivado
-2025.2 the routed design met setup, hold, and pulse-width timing with no
-bitstream DRC errors. Worst RX setup and hold slack were +0.122 ns and
-+0.315 ns. Worst TX setup and hold slack were +0.008 ns and +0.405 ns.
+timing reports, as well as the design timing, CDC and DRC reports. A clean
+Vivado 2025.2 build met setup, hold, and pulse-width timing with no bitstream
+DRC errors. Worst RX setup and hold slack were +0.122 ns and +0.315 ns.
+Worst TX setup and hold slack were +0.005 ns and +0.402 ns.
 
 Run the MDIO and MAC loopback simulations from the repository root.
 
