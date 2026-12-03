@@ -531,10 +531,12 @@ selection, skew readback, delayed and stuck reset, speed rejection, and
 recovery from loopback. The loopback bench also checks frame corruption
 and recovery after RXC stops.
 
-The UDP throughput bench runs in switch mode with a simulated peer at a
-separate RX clock phase. It checks MTU and minimum-sized frames, FCS, a
-12-byte inter-frame gap, overlapping TX and RX, and MAC and UDP counters
-through the RGMII DDR pins.
+The UDP throughput bench runs in switch mode with simulated peer RX
+clocks about 90 ppm faster and slower than the FPGA's 125 MHz clock. It
+checks MTU and minimum-sized frames, FCS, a 12-byte inter-frame gap,
+overlapping TX and RX, and MAC and UDP counters through the RGMII DDR
+pins. The peer model applies the PHY's sampling delay to the FPGA's
+edge-aligned TX.
 
 ### RGMII board test
 

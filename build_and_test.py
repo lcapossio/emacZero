@@ -629,13 +629,19 @@ OPSERO_TESTS = [
         "out": "sim/tb_fmc_rgmii_datapath.vvp",
         "iverilog_args": f"{OPSERO_DATAPATH_ARGS} -s tb_fmc_rgmii_datapath",
     },
-    {
-        "name": "OPSERO-RGMII-PERF",
-        "srcs": OPSERO_DATAPATH_SRCS + ["sim/tb/tb_zcu106_perf.v"],
-        "out": "sim/tb_opsero_rgmii_perf.vvp",
-        "iverilog_args": f"{OPSERO_DATAPATH_ARGS} -s tb_zcu106_perf -DTB_OPSERO_RGMII",
-        "sim_timeout": 240,
-    },
+    *[
+        {
+            "name": f"OPSERO-RGMII-PERF-{speed.upper()}",
+            "srcs": OPSERO_DATAPATH_SRCS + ["sim/tb/tb_zcu106_perf.v"],
+            "out": f"sim/tb_opsero_rgmii_perf_{speed}.vvp",
+            "iverilog_args": (
+                f"{OPSERO_DATAPATH_ARGS} -s tb_zcu106_perf -DTB_OPSERO_RGMII "
+                f"-Ptb_zcu106_perf.RGMII_RX_HALF_PERIOD_FS={half_period_fs}"
+            ),
+            "sim_timeout": 240,
+        }
+        for speed, half_period_fs in (("fast", 3_999_640), ("slow", 4_000_360))
+    ],
     {
         "name": "ZCU106-PERF",
         "srcs": OPSERO_DATAPATH_SRCS + ["sim/tb/tb_zcu106_perf.v"],

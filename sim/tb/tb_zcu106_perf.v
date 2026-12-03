@@ -22,9 +22,11 @@
 //      TX_FRAME.
 // Verilog 2001
 // =============================================================================
-`timescale 1ns / 1ps
+`timescale 1ns / 1fs
 
-module tb_zcu106_perf;
+module tb_zcu106_perf #(
+    parameter integer RGMII_RX_HALF_PERIOD_FS = 4_000_000
+);
 
 `ifdef TB_OPSERO_RGMII
     localparam PHY_INTERFACE = "RGMII";
@@ -55,12 +57,13 @@ module tb_zcu106_perf;
 
     generate
         if (PHY_INTERFACE == "RGMII") begin : gen_phy
-            // The peer has its own clock phase. The PHY returns center-aligned
-            // DDR RX data and samples the FPGA's edge-aligned TX with a delay.
+            // The PHY returns center-aligned DDR data at the link partner's
+            // clock rate and samples the FPGA's edge-aligned TX with a delay.
+            localparam real RX_HALF_PERIOD_NS = RGMII_RX_HALF_PERIOD_FS / 1_000_000.0;
             reg phy_clk = 1'b0;
             initial begin
                 #1;
-                forever #4 phy_clk = ~phy_clk;
+                forever #(RX_HALF_PERIOD_NS) phy_clk = ~phy_clk;
             end
             assign host_tx_clk = phy_clk;
             reg [3:0] rx_high = 0;
@@ -104,7 +107,7 @@ module tb_zcu106_perf;
     wire [31:0] blast_frames;
 
     zcu106_eth_demo #(
-        .BLAST_START_DELAY (32'd0), .ENABLE_LOOP_TEST(1),
+        .BLAST_START_DELAY (32'd0), .ENABLE_LOOP_TEST(PHY_INTERFACE == "RGMII"),
         .PHY_INTERFACE(PHY_INTERFACE)
     ) dut (
         .clk        (clk),
