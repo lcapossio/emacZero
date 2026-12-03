@@ -60,6 +60,9 @@ STATS_PORT = 9996
 LISTEN_PORT = 5002
 
 ETH_OVERHEAD = 14 + 20 + 8 + 4 + 8 + 12   # MAC hdr, IP, UDP, FCS, preamble, IFG
+FPGA_TIMESTAMP_TICK = 1e-6
+FPGA_CLOCK_MARGIN = 0.001                 # 1000 ppm allowance on the 125 MHz timebase
+BLAST_MIN_START_DELAY = 1.0 / (1 + FPGA_CLOCK_MARGIN)  # zcu106_eth_demo's 125,000,000 cycles
 
 
 def line_rate_fps(payload):
@@ -138,6 +141,16 @@ def query_stats(board, command, timeout=1.0, tries=5):
 # --------------------------------------------------------------------------
 # FPGA -> host
 # --------------------------------------------------------------------------
+def blast_timestamp(data, size):
+    """Read the FPGA's iperf2 timestamp in microseconds."""
+    if size < 12:
+        return None
+    seconds, micros = struct.unpack_from("!II", data, 4)
+    if micros >= 1_000_000:
+        return None
+    return seconds * 1_000_000 + micros
+
+
 class BlastReceiver:
     """Trigger a blast from a bound socket and count what comes back."""
 
@@ -157,9 +170,11 @@ class BlastReceiver:
             raise
         self.port = port
         self.result = None
+        self.trigger_started_at = None
 
     def trigger(self):
         trig = struct.pack("!3sIHH", b"\x00\x00\x00", self.count, self.port, self.payload)
+        self.trigger_started_at = time.perf_counter()
         self.sock.send(trig)
 
     def run(self):
@@ -171,6 +186,7 @@ class BlastReceiver:
         extra_packet = False
         recv_error = None
         t_first = t_last = None
+        fpga_first = fpga_last = None
         try:
             self.sock.settimeout(3.0)        # wait for the first datagram
             while n < self.count:
@@ -184,6 +200,10 @@ class BlastReceiver:
                 nbytes += k
                 if k != self.payload:
                     bad_len += 1
+                if self.strict and n == 1:
+                    fpga_first = blast_timestamp(buf, k)
+                if self.strict and n == self.count:
+                    fpga_last = blast_timestamp(buf, k)
                 if k < 4:
                     continue
                 seq = (buf[0] << 24) | (buf[1] << 16) | (buf[2] << 8) | buf[3]
@@ -205,8 +225,15 @@ class BlastReceiver:
         finally:
             self.sock.close()
         secs = (t_last - t_first) if (t_first and t_last and t_last > t_first) else 0.0
+        fpga_secs = 0.0
+        if fpga_first is not None and fpga_last is not None:
+            fpga_secs = ((fpga_last - fpga_first) % (2**32 * 1_000_000)) * FPGA_TIMESTAMP_TICK
+        end_to_end_secs = 0.0
+        if t_last is not None and self.trigger_started_at is not None:
+            end_to_end_secs = t_last - self.trigger_started_at - BLAST_MIN_START_DELAY
         self.result = {"received": n, "bytes": nbytes, "bad_len": bad_len,
                        "seq_gaps": gaps, "out_of_order": ooo, "secs": secs,
+                       "fpga_secs": fpga_secs, "end_to_end_secs": end_to_end_secs,
                        "first_seq": first_seq, "last_seq": expect - 1,
                        "start": t_first, "end": t_last, "extra_packet": extra_packet,
                        "recv_error": recv_error}
@@ -240,10 +267,20 @@ def report_rx(name, count, payload, r, nic_d, strict=False):
     else:
         ok &= r["received"] == count
     if strict:
+        fpga_rate = 0.0
+        if r["fpga_secs"] > 0:
+            fpga_elapsed = (r["fpga_secs"] + FPGA_TIMESTAMP_TICK) / (1 - FPGA_CLOCK_MARGIN)
+            fpga_rate = timed_frames / fpga_elapsed
+        print("  FPGA timestamps: %.0f frames/s (%.2f%% of line rate)" %
+              (fpga_rate, 100.0 * fpga_rate / ideal))
+        end_to_end_secs = r["end_to_end_secs"]
+        end_to_end_rate = timed_frames / end_to_end_secs if end_to_end_secs > 0 else 0.0
+        print("  trigger to last receipt, excluding startup delay: %.0f frames/s (%.2f%% of line rate)" %
+              (end_to_end_rate, 100.0 * end_to_end_rate / ideal))
         ok &= (r["received"] == count and r["seq_gaps"] == 0 and
                r["first_seq"] == 0 and r["last_seq"] == count - 1 and
                r["bytes"] == count * payload and not r["extra_packet"] and
-               rate >= 0.99 * ideal and
+               min(rate, fpga_rate, end_to_end_rate) >= 0.99 * ideal and
                nic_d is not None and nic_d["rx_drop"] == 0)
         if r["extra_packet"]:
             print("  unexpected extra datagram after the burst")
@@ -347,6 +384,10 @@ def finish_strict_tx(args, sent):
     # send() may return while many packets are still queued at the host.
     # The FPGA stats reply gives a conservative upper bound on receipt time.
     sent["secs"] = received_by - sent["start"]
+    if stats["packets"] == sent["sent"] and not stats["final_packets"]:
+        # Tail traffic after the completion snapshot must still be counted.
+        time.sleep(args.idle_timeout)
+        stats = query_stats(args.board, "G")
     return stats
 
 
@@ -425,8 +466,15 @@ def test_duplex(args):
     # the first arrival, and the final submission is before the last arrival.
     tx_start = s["first_received_by"] if args.strict else s["start"]
     tx_end = s["last_submit"] if args.strict else s["end"]
+    rx_end = rx.result["end"]
+    if args.strict:
+        # The FPGA cannot start generating frames before the trigger. Its
+        # elapsed time then gives a lower bound on the last packet's time,
+        # even if that packet sat in the host queue before being dequeued.
+        interval = max(0.0, rx.result["fpga_secs"] - FPGA_TIMESTAMP_TICK)
+        rx_end = rx.trigger_started_at + interval / (1 + FPGA_CLOCK_MARGIN)
     if rx.result["start"] is not None and tx_start is not None and tx_end is not None:
-        overlap = max(0.0, min(rx.result["end"], tx_end) -
+        overlap = max(0.0, min(rx_end, tx_end) -
                       max(rx.result["start"], tx_start))
     print("  duplex overlap: %.2f s" % overlap)
     if args.strict and overlap == 0:
