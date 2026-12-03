@@ -63,8 +63,14 @@ def run_cmd(cmd, cwd=None, timeout=None):
             capture_output=True, text=True, encoding="utf-8", errors="replace"
         )
         return r.returncode, r.stdout, r.stderr
-    except subprocess.TimeoutExpired:
-        return -1, "", "TIMEOUT"
+    except subprocess.TimeoutExpired as error:
+        # A timeout can return bytes on POSIX and decoded text on Windows.
+        stdout, stderr = error.stdout or "", error.stderr or ""
+        if isinstance(stdout, bytes):
+            stdout = stdout.decode("utf-8", errors="replace")
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode("utf-8", errors="replace")
+        return -1, stdout, f"{stderr.rstrip()}\nTIMEOUT".lstrip("\n")
     except FileNotFoundError:
         return -1, "", f"Command not found: {cmd}"
 
@@ -1134,11 +1140,12 @@ def _sim_result(name, rc, combined):
         ok(f"{name}: {pass_count} tests passed")
         return True
     fail(f"{name}: simulation failed (rc={rc})")
-    for line in combined.splitlines():
-        if any(marker in line for marker in ("FAIL", "PASS", "Error", "FATAL")):
-            print(f"    {line.strip()}")
+    lines = combined.splitlines()
     if rc == -1:
-        print(f"    (timeout or command not found)")
+        lines = lines[-20:]
+    for line in lines:
+        if rc == -1 or any(marker in line for marker in ("FAIL", "PASS", "Error", "FATAL")):
+            print(f"    {line.strip()}")
     return False
 
 
@@ -1191,7 +1198,10 @@ def run_opsero_host_tests():
     except subprocess.TimeoutExpired:
         fail("Opsero host tests timed out")
         return False
-    return result.returncode == 0
+    if result.returncode != 0:
+        fail(f"Opsero host tests failed (rc={result.returncode})")
+        return False
+    return True
 
 
 # The Phase 1 testbenches rerun on the VHDL port (rtl/vhdl/) in Vivado's mixed-

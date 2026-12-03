@@ -388,7 +388,7 @@ module tb_zcu106_perf;
         end
     endtask
 
-    task wait_blast;
+    task wait_blast_frames;
         input integer n;
         integer guard, max_cycles;
         begin
@@ -397,7 +397,14 @@ module tb_zcu106_perf;
             while (b_frames < n && guard < max_cycles) begin
                 @(posedge clk); guard = guard + 1;
             end
-            if (b_frames < n) $fatal(1, "Blast stalled after %0d of %0d frames", b_frames, n);
+            if (b_frames < n) $fatal(1, "Blast stalled after %0d frames, waiting for %0d", b_frames, n);
+        end
+    endtask
+
+    task wait_blast;
+        input integer n;
+        begin
+            wait_blast_frames(n);
             repeat (2000) @(posedge clk);
         end
     endtask
@@ -517,7 +524,7 @@ module tb_zcu106_perf;
         n = FULL_BURST;
         reset_blast_stats(1472);
         send_trigger(16'd5002, n, 16'd1472);
-        while (b_frames < n / 4) @(posedge clk);
+        wait_blast_frames(n / 4);
         t_q = st_replies;
         get_stats("G");
         check(st_replies == t_q + 1 && b_frames < n,
@@ -563,7 +570,7 @@ module tb_zcu106_perf;
     end
 
     initial begin
-        #40_000_000;
+        #(PHY_INTERFACE == "RGMII" ? 6_000_000 : 40_000_000);
         $fatal(1, "Global timeout");
     end
 
