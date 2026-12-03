@@ -48,6 +48,8 @@ read_verilog [list \
     fcapz/rtl/fcapz_ejtagaxi_xilinxus.v \
 ]
 read_xdc fpga/zcu106/constraints/opsero_rgmii.xdc
+# Enable the vendor XPM FIFO timing constraints in this non-project flow.
+auto_detect_xpm
 synth_design -top $top -part $part -flatten_hierarchy rebuilt
 write_checkpoint -force $outdir/post_synth.dcp
 
@@ -153,5 +155,6 @@ report_drc -file $outdir/drc.rpt
 
 source [file join [file dirname [info script]] opsero_timing_signoff.tcl]
 require_opsero_timing $outdir/timing.rpt
+require_opsero_bus_skew $outdir/bus_skew.rpt
 write_bitstream -force $outdir/$top.bit
 puts "Bitstream: $outdir/$top.bit"

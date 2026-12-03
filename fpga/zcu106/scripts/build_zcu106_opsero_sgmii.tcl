@@ -121,12 +121,13 @@ report_clocks -file $outdir/clocks.rpt
 report_clock_interaction -file $outdir/clock_interaction.rpt
 check_timing -verbose -file $outdir/check_timing.rpt
 report_timing_summary -report_unconstrained -file $outdir/timing.rpt
-report_bus_skew -file $outdir/bus_skew.rpt
 report_methodology -file $outdir/methodology.rpt
 report_cdc -details -file $outdir/cdc.rpt
 report_drc -file $outdir/drc.rpt
+report_bus_skew -file $outdir/bus_skew.rpt
 
 source [file join [file dirname [info script]] opsero_timing_signoff.tcl]
 require_opsero_timing $outdir/timing.rpt
+require_opsero_bus_skew $outdir/bus_skew.rpt
 write_bitstream -force $outdir/$top.bit
 puts "Bitstream: $outdir/$top.bit"

@@ -31,3 +31,63 @@ proc require_opsero_timing {timing_report} {
         puts "$label = $slack ns"
     }
 }
+
+proc require_opsero_bus_skew {skew_report} {
+    set report_file [open $skew_report r]
+    set report [read $report_file]
+    close $report_file
+
+    # Expect one 125 MHz clock period of skew for each read and write
+    # pointer crossing. The dedicated count copy has one extra bit.
+    set widths {}
+    foreach {fifo width} {cmd 5 resp 5 burst 4} {
+        foreach direction {rd wr} {
+            dict set widths u_${fifo}_fifo/${direction}_pntr_cdc_inst $width
+            dict set widths u_${fifo}_fifo/${direction}_pntr_cdc_dc_inst [expr {$width + 1}]
+        }
+    }
+    set found {}
+    foreach line [split $report \n] {
+        if {![regexp {^set_bus_skew -from (.+) -to (.+)[ \t]+([0-9]+\.[0-9]+)[ \t]*$} \
+              $line -> from to limit]} {continue}
+        set src_regs [regexp -all -inline {u_jtag_axi/[^{} \t]+/src_gray_ff_reg\[[0-9]+\]} $from]
+        set dst_regs [regexp -all -inline {u_jtag_axi/[^{} \t]+/dest_graysync_ff_reg\[0\]\[[0-9]+\]} $to]
+        if {![llength $src_regs] && ![llength $dst_regs]} {continue}
+
+        set source [lsort -unique [lmap reg $src_regs {file dirname $reg}]]
+        set destination [lsort -unique [lmap reg $dst_regs {file dirname $reg}]]
+        set instance_pattern {/(u_(?:cmd|resp|burst)_fifo)/.+/gen_cdc_pntr\.((?:rd|wr)_pntr_cdc(?:_dc)?_inst)$}
+        if {[llength $source] != 1 || $source ne $destination ||
+            ![regexp $instance_pattern $source -> fifo instance]} {
+            error "Unrecognized fcapz FIFO bus-skew endpoints. See $skew_report"
+        }
+        set crossing $fifo/$instance
+        set width [dict get $widths $crossing]
+        set indices {}
+        for {set bit 0} {$bit < $width} {incr bit} {
+            lappend indices $bit
+        }
+        foreach registers [list $src_regs $dst_regs] {
+            set bits [lmap reg $registers {
+                regexp {\[([0-9]+)\]$} $reg -> bit
+                set bit
+            }]
+            if {[lsort -integer $bits] ne $indices} {
+                error "Expected all $width pointer bits on $crossing. See $skew_report"
+            }
+        }
+        if {abs($limit - 8.0) > 0.01 || $crossing in $found} {
+            error "Expected one 8 ns bus-skew constraint on $crossing. See $skew_report"
+        }
+        lappend found $crossing
+    }
+    if {[lsort $found] ne [lsort [dict keys $widths]]} {
+        error "Found [llength $found] of [dict size $widths] fcapz FIFO bus-skew constraints. See $skew_report"
+    }
+    set total [regexp -all -line {^Id:[ \t]+[0-9]+} $report]
+    set passing [regexp -all -line {^Slack \(MET\)[ \t]*:[ \t]+[0-9.]+ns} $report]
+    if {$total < [dict size $widths] || $passing != $total || [regexp -line {^Slack \(VIOLATED\)} $report]} {
+        error "Only $passing of $total bus-skew constraints met timing. See $skew_report"
+    }
+    puts "Bus skew met for all $total constraints"
+}
