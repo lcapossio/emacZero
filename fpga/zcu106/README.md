@@ -1,6 +1,8 @@
 # ZCU106 SFP Demo (1000BASE-X)
 
 For the Opsero Ethernet FMC Max on HPC0, see the [SGMII target](#opsero-ethernet-fmc-max-sgmii).
+For the Opsero Ethernet FMC and Robust Ethernet FMC on HPC0, see the
+[RGMII target](#opsero-ethernet-fmc-rgmii).
 
 This directory runs emacZero on the AMD ZCU106 (`xczu7ev-ffvc1156-2-e`)
 through **SFP cage 0** at 1 Gb/s. It uses the MAC's `PHY_INTERFACE="GMII"`
@@ -471,12 +473,95 @@ MAC error and PCS receive-error counters. Use the UDP endpoint counters
 for throughput because the MAC byte CSRs saturate on a long run. Repeat
 the ping and echo check after disconnecting and reconnecting P0.
 
+## Opsero Ethernet FMC (RGMII)
+
+This target implements port 0 of the **OP031-1V8** or **OP041-1V8** on HPC0
+(J5). It uses emacZero's native RGMII interface at 1 Gb/s full duplex and
+holds the other three PHYs in reset. The Marvell 88E151x at MDIO address 0
+advertises 1 Gb/s full duplex in switch mode. The FPGA forwards edge-aligned
+125 MHz TXC. The PHY delays its TX sampling clock and supplies centered RXC.
+Calibrated FPGA delays on RX data and control compensate for RXC clock
+insertion. The MAC waits for calibration before starting. The build
+checks both edges of RX and TX against the Marvell timing tables. The
+constraints budget 0.2 ns for board clock-to-data skew in each direction.
+Opsero lists less than 0.1 inch of clock-to-data trace-length difference
+on P0 for both cards.
+[OP031 pinout and trace lengths](https://docs.opsero.com/op031/datasheet/pin-configuration/#net-lengths) ·
+[OP041 pinout and trace lengths](https://docs.opsero.com/op041/datasheet/pin-configuration/#net-lengths) ·
+[Opsero skew guidance](https://docs.opsero.com/op041/guides/rgmii-timing/) ·
+[Marvell 88E151x datasheet, §4.10](https://www.marvell.com/content/dam/marvell/en/public-collateral/phys-transceivers/marvell-ethernet-phys-alaska-88e151x-datasheet.pdf#page=148) ·
+[AMD SelectIO reset sequence](https://docs.amd.com/r/en-US/ug571-ultrascale-selectio/Component-Mode-Reset-Sequence)
+
+### Build and offline checks
+
+```bash
+git submodule update --init -- fcapz
+vivado -mode batch -source fpga/zcu106/scripts/build_zcu106_opsero_rgmii.tcl
+```
+
+Vivado prints the bitstream path under `build_zcu106_opsero_rgmii/`.
+The same build directory includes separate RGMII RX and TX setup and hold
+timing reports, as well as the design timing, CDC and DRC reports. In Vivado
+2025.2 the routed design met setup, hold, and pulse-width timing with no
+bitstream DRC errors. Worst RX setup and hold slack were +0.122 ns and
++0.315 ns. Worst TX setup and hold slack were +0.008 ns and +0.405 ns.
+
+Run the MDIO and MAC loopback simulations from the repository root.
+
+```bash
+iverilog -g2001 -s tb_fmc_rgmii_phy -o fmc_rgmii_phy.vvp rtl/mdio_master.v fpga/zcu106/rtl/fmc_rgmii_phy.v sim/tb/tb_fmc_rgmii_phy.v
+vvp fmc_rgmii_phy.vvp
+iverilog -g2001 -DSIM -I rtl -s tb_fmc_rgmii_datapath -o fmc_rgmii_datapath.vvp -f rtl/eth_mac_sys.f -f rtl/eth_mac_sys_l3.f fpga/arty_a7/rtl/arp_responder.v fpga/arty_a7/rtl/arty_tx_arbiter.v fpga/zcu106/rtl/fmc_sgmii_loop_test.v fpga/zcu106/rtl/zcu106_eth_demo.v sim/tb/tb_fmc_rgmii_datapath.v
+vvp fmc_rgmii_datapath.vvp
+```
+
+The PHY model checks the page select, skew readback and reset sequence,
+then tests speed rejection and recovery from loopback. The datapath bench
+uses emacZero's DDR pins and validates correct frames, a corrupt frame,
+and recovery after RXC stops.
+
+### RGMII board test
+
+Physical validation is pending. With the carrier powered off, fit the
+1.8 V card on HPC0 and leave P0 uncabled. After power-on confirm **VADJ =
+1.8 V**, set the PL user DIP0 high, and program the RGMII bitstream. Use
+JTAG at 10 MHz or less. The sequencer sets and verifies both PHY clock delays
+and 1 Gb/s loopback speed, then enables Marvell system-interface loopback.
+The test checks 1024 alternating 64- and 1518-byte frames through the FPGA
+and PHY. [ZCU106 VADJ control](https://docs.amd.com/api/khub/documents/FiJhhOVPF8Ijqstd8bPc6A/content#page=116)
+
+```bash
+vivado -mode batch -source fpga/zcu106/scripts/program_zcu106.tcl -tclargs path/to/zcu106_opsero_rgmii_top.bit
+python fpga/zcu106/scripts/opsero_sgmii_status.py --interface rgmii --expect loop
+```
+
+DIP0 low reruns PHY setup for normal negotiation. Connect only P0 to the
+switch and verify that it negotiates 1 Gb/s full duplex. The demo uses
+`192.168.137.200`. Run the [one-port switch checks](#one-port-switch-test)
+using `--interface rgmii` with each status command. The UDP commands are
+the same for both cards. Check for zero increases in the FPGA MAC error
+counters. A link drop resets frame state and the MAC counters, so collect
+the post-test counters before disconnecting P0.
+
+| PL LED | Signal |
+|--------|--------|
+| 0 | Carrier MMCM locked |
+| 1 | PHY setup verified |
+| 2 | PHY management error |
+| 3 | Copper 1 Gb/s full-duplex link |
+| 4 | MAC out of reset |
+| 5 | Loopback test finished |
+| 6 | Loopback test failed |
+| 7 | PHY RXC observed since the MAC left reset |
+
 ## Files
 
 | File | Purpose |
 |------|---------|
 | `rtl/zcu106_top.v` | Board top: clocks, refclk select (`REFCLK_SI5328`), PCS/PMA, LEDs; SFP1 loopback under `ZCU106_SFP1_LB` |
-| `rtl/zcu106_eth_demo.v` | emacZero MAC (GMII) plus the ARP / ICMP / UDP-echo demo |
+| `rtl/zcu106_eth_demo.v` | emacZero MAC (GMII or RGMII) plus the ARP / ICMP / UDP-echo demo |
+| `rtl/zcu106_opsero_rgmii_top.v` | Single-port Opsero RGMII FMC top for HPC0 |
+| `rtl/fmc_rgmii_phy.v` | Marvell RGMII PHY configuration and link polling |
 | `rtl/sfp_lb_tester.v` | Loopback tester: its own MAC, request generator and reply checker |
 | `rtl/i2c_init.v` | Power-up I2C register writer with NACK retry |
 | `rtl/zcu106_si5328_rom.vh` | I2C write list: mux select and Si5328 registers |
@@ -485,6 +570,7 @@ the ping and echo check after disconnecting and reconnecting P0.
 | `constraints/refclk_si5328.xdc` | Reference clock pins and period, `si5328` build |
 | `constraints/sfp1_lb.xdc` | SFP1 pins and the fcapz JTAG clock, `lb` build |
 | `scripts/build_zcu106.tcl` | Non-project Vivado build, including IP generation |
+| `scripts/build_zcu106_opsero_rgmii.tcl` | Non-project RGMII build and DDR I/O timing reports |
 | `scripts/program_zcu106.tcl` | Program a bitstream (default `build_zcu106/zcu106_top.bit`) over JTAG |
 | `scripts/sfp_lb_test.py` | Run the loopback tests through the fcapz EIO |
 | `scripts/sfp_perf_test.py` | Host throughput test against the demo's iperf2 sink and UDP blast |

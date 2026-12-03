@@ -138,6 +138,8 @@ copy-paste wrapper that exposes every port with no demo logic.
 - **ZCU106**: GMII behind the AMD 1G/2.5G PCS/PMA (1000BASE-X on SFP0). Through
   a 1000BASE-T copper SFP to a PC it ran 10 minutes full duplex with no frame
   lost: 957 Mb/s of UDP payload sent (100% of line rate) and 955 Mb/s received.
+  HPC0 also has single-port Opsero [SGMII](fpga/zcu106/README.md#opsero-ethernet-fmc-max-sgmii)
+  and [RGMII](fpga/zcu106/README.md#opsero-ethernet-fmc-rgmii) targets.
   See [fpga/zcu106/README.md](fpga/zcu106/README.md).
 
 ## Testing

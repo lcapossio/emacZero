@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Leonardo Capossio - bard0 design
 // =============================================================================
-// zcu106_eth_demo.v - emacZero GMII MAC plus the demo L3 stack
+// zcu106_eth_demo.v - emacZero GMII or RGMII MAC plus the demo L3 stack
 //
 //   GMII <-> eth_mac_sys (PHY_INTERFACE="GMII") <-> ARP responder
 //                                               <-> net_rx -> ICMP echo
@@ -17,8 +17,9 @@
 //             datagrams back to the sender (payload: IFG delay, count, port,
 //             payload size; see udp_blast_trigger.v)
 //
-// Everything runs on one 125 MHz clock: the MAC system clock and both of its
-// GMII clocks. On the ZCU106 that is the PCS/PMA userclk2. The CSRs start at
+// The demo and MAC run at 125 MHz. GMII uses the PCS/PMA userclk2 for both
+// directions. RGMII gets RXC from the PHY and a TXC forwarding clock from
+// the board clock generator. The CSRs start at
 // their reset values (TX/RX enabled, 1G, IP 192.168.137.200) and are on the
 // s_axi port, for reading the MAC statistics; tie it off if unused. OUR_MAC
 // sets the address the ARP/ICMP/UDP responders answer with.
@@ -31,7 +32,8 @@ module zcu106_eth_demo #(
     // Cycles from a blast trigger to the first frame. 1 s gives a plain
     // `iperf -u -s` time to start; 0 starts at once.
     parameter [31:0] BLAST_START_DELAY = 32'd125_000_000,
-    parameter ENABLE_LOOP_TEST = 0
+    parameter ENABLE_LOOP_TEST = 0,
+    parameter PHY_INTERFACE = "GMII"
 ) (
     input  wire       clk,            // 125 MHz
     input  wire       rst_n,
@@ -77,7 +79,13 @@ module zcu106_eth_demo #(
     input  wire        loop_start,
     output wire        loop_done,
     output wire        loop_failed,
-    output wire [31:0] loop_frames
+    output wire [31:0] loop_frames,
+
+    input  wire        clk_125_90,
+    input  wire [3:0]  rgmii_rxd,
+    input  wire        rgmii_rx_ctl, rgmii_rxc,
+    output wire [3:0]  rgmii_txd,
+    output wire        rgmii_tx_ctl, rgmii_txc
 );
 
     // =========================================================================
@@ -166,10 +174,11 @@ module zcu106_eth_demo #(
     );
 
     // =========================================================================
-    // Ethernet MAC (GMII mode)
+    // Ethernet MAC
     // =========================================================================
     eth_mac_sys #(
-        .PHY_INTERFACE ("GMII"),
+        .PHY_INTERFACE (PHY_INTERFACE),
+        .RGMII_SPEEDS  ("1G_ONLY"),
         .MAX_FRAME     (9018),         // jumbo-capable (the old default)
         .CLK_FREQ_HZ   (125_000_000),
         .TXRX_EN_AT_RESET(1)           // TX/RX run from reset (the old default)
@@ -214,17 +223,17 @@ module zcu106_eth_demo #(
         .mii_rx_clk     (1'b0),
         .mii_col        (1'b0),
         .mii_crs        (1'b0),
-        // GMII TX clock (the RGMII group's clk_125); other RGMII ports unused
+        // TX clock and optional source-synchronous RGMII pins.
         .clk_125        (clk),
-        .clk_125_90     (1'b0),
+        .clk_125_90     (clk_125_90),
         .clk_25         (1'b0),
         .clk_2_5        (1'b0),
-        .rgmii_txd      (),
-        .rgmii_tx_ctl   (),
-        .rgmii_txc      (),
-        .rgmii_rxd      (4'd0),
-        .rgmii_rx_ctl   (1'b0),
-        .rgmii_rxc      (1'b0),
+        .rgmii_txd      (rgmii_txd),
+        .rgmii_tx_ctl   (rgmii_tx_ctl),
+        .rgmii_txc      (rgmii_txc),
+        .rgmii_rxd      (rgmii_rxd),
+        .rgmii_rx_ctl   (rgmii_rx_ctl),
+        .rgmii_rxc      (rgmii_rxc),
         // GMII to the PCS/PMA. gmii_if registers both directions; the
         // forwarded TX clock is for an external PHY and is left open.
         .phy_gmii_txd    (gmii_txd),
@@ -235,7 +244,7 @@ module zcu106_eth_demo #(
         .phy_gmii_rxd    (gmii_rxd),
         .phy_gmii_rx_dv  (gmii_rx_dv),
         .phy_gmii_rx_er  (gmii_rx_er),
-        // MDIO unused (1000BASE-X has no external PHY)
+        // FMC PHY management is independent of the MAC.
         .mdc            (),
         .mdio_i         (1'b1),
         .mdio_o         (),

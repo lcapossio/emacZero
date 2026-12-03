@@ -39,11 +39,11 @@ module fmc_rgmii_phy #(
         ADVERTISE = 11, ADVERTISE_1G = 12, RUN_MODE = 13,
         CLEAR_LINK_LATCH = 14, BASIC_STATUS = 15, PHY_STATUS = 16;
 
-    // 88E151x Rev G, sections 2.5.1 and 3.1. Keep the PHY's RX clock
-    // delay and use the FPGA's phase shift for TX. Select 1G on the MAC
-    // interface even when copper is down or forced into system loopback.
+    // 88E151x Rev G, sections 2.5.1 and 3.1. Enable the PHY's internal TX
+    // sampling delay and RX clock delay. Select 1G on the MAC interface
+    // even when copper is down or forced into system loopback.
     localparam [15:0] MAC_MASK = 16'h6070;
-    localparam [15:0] MAC_VALUE = 16'h0060;
+    localparam [15:0] MAC_VALUE = 16'h0070;
 
     reg [3:0] state;
     reg [1:0] phase;

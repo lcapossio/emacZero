@@ -27,8 +27,8 @@ module tb_fmc_rgmii_phy;
     integer bmsr_reads;
     always @(posedge phy_reset_n) begin
         page = 0;
-        mac_settings = 16'h1076;
-        active_mac_settings = 16'h1076;
+        mac_settings = 16'h1006;
+        active_mac_settings = 16'h1006;
         bmcr = 16'h1140;
         anar = 16'h0de1;
         gtcr = 16'h0300;
@@ -65,7 +65,7 @@ module tb_fmc_rgmii_phy;
                     0: begin
                         bmcr = data & 16'h7dff;
                         if (data[15]) active_mac_settings = mac_settings;
-                        if (data[14] && ((active_mac_settings & 16'h6070) != 16'h0060 ||
+                        if (data[14] && ((active_mac_settings & 16'h6070) != 16'h0070 ||
                                          bmcr != 16'h4140))
                             $fatal(1, "Loopback entered without 1G skew and forced mode");
                     end
@@ -106,7 +106,7 @@ module tb_fmc_rgmii_phy;
         rst_n = 1;
         wait (configured);
         if (fault || copper_ready || loop_mode || page != 0 || bmcr != 16'h1140 ||
-            anar != 1 || gtcr != 16'h0200 || active_mac_settings != 16'h1066)
+            anar != 1 || gtcr != 16'h0200 || active_mac_settings != 16'h1076)
             $fatal(1, "Wrong normal PHY setup");
         @(negedge clk) link_status = 16'h6c00; // Resolved 100 Mb/s, full duplex.
         wait (dut.state == 5);
@@ -124,7 +124,7 @@ module tb_fmc_rgmii_phy;
         @(negedge clk) loop_request = 0;
         wait (!configured);
         wait (configured);
-        if (loop_mode || bmcr != 16'h1140 || active_mac_settings != 16'h1066)
+        if (loop_mode || bmcr != 16'h1140 || active_mac_settings != 16'h1076)
             $fatal(1, "Normal mode not restored after loopback");
         wait (dut.state == 5);
         @(negedge clk);

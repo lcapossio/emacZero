@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Leonardo Capossio - bard0 design
-"""Read the OP080 PHY and SGMII link status over fcapz JTAG."""
+"""Read Opsero FMC PHY and MAC link status over fcapz JTAG."""
 
 import argparse
 import json
@@ -22,6 +22,13 @@ LINK_FIELDS = (
     ("gmii_reset_n", 112, 1), ("loop_mode", 113, 1), ("pcs_clk_en", 114, 1),
     ("pcs_isolate", 115, 1), ("traffic_ready", 116, 1), ("ce_fault", 117, 1),
     ("loop_done", 118, 1), ("loop_failed", 119, 1),
+)
+RGMII_PHY_FIELDS = tuple(field for field in PHY_FIELDS if field[0] not in ("power_good", "step"))
+RGMII_PHY_FIELDS += (("rx_delay_ready", 6, 1), ("step", 8, 5))
+RGMII_LINK_FIELDS = (
+    ("blast_frames", 48, 32), ("loop_frames", 80, 32),
+    ("gmii_reset_n", 112, 1), ("loop_mode", 113, 1), ("traffic_ready", 116, 1),
+    ("rx_clock_seen", 117, 1), ("loop_done", 118, 1), ("loop_failed", 119, 1),
 )
 
 
@@ -50,6 +57,7 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=3121)
     parser.add_argument("--tap", default="xczu7.tap")
+    parser.add_argument("--interface", choices=("sgmii", "rgmii"), default="sgmii")
     parser.add_argument("--phy-only", action="store_true", help="read USER2 without touching the MAC")
     parser.add_argument("--mac", action="store_true", help="include the emacZero counters")
     parser.add_argument("--clear-mac", action="store_true", help="clear MAC counters before reading them")
@@ -62,16 +70,19 @@ def main():
     try:
         # The polling step and most recent MDIO result can change even on
         # an idle link. Require the rest of the status to agree twice.
-        phy_mask = ~((0xffff << 96) | (0xf << 8))
-        phy = retry(read_probe, args, 2, 128, 0x1062, PHY_FIELDS, phy_mask)
+        sgmii = args.interface == "sgmii"
+        phy_mask = ~((0xffff << 96) | ((0xf if sgmii else 0x1f) << 8))
+        phy = retry(read_probe, args, 2, 128, 0x1062 if sgmii else 0x1052,
+                    PHY_FIELDS if sgmii else RGMII_PHY_FIELDS, phy_mask)
         status = {"phy": phy}
         if not args.phy_only:
             # RUDI fields can change every clock even when the link is idle.
-            link = retry(read_probe, args, 3, 160, 0x1063, LINK_FIELDS, ~0x007c)
+            link = retry(read_probe, args, 3, 160, 0x1063 if sgmii else 0x1053,
+                         LINK_FIELDS if sgmii else RGMII_LINK_FIELDS, ~0x007c if sgmii else -1)
             status["link"] = link
             if args.mac or args.clear_mac or args.expect == "loop":
                 if not link["gmii_reset_n"]:
-                    raise RuntimeError("GMII domain is held in reset; use --phy-only")
+                    raise RuntimeError("The MAC domain is held in reset. Use --phy-only.")
                 status["mac"] = retry(mac_session, args, args.clear_mac)
     except (WrongBuild, RuntimeError, OSError) as error:
         print(str(error), file=sys.stderr)
@@ -79,12 +90,15 @@ def main():
 
     print(json.dumps(status, indent=2))
     if args.expect:
-        ready = (phy["power_good"] == 3 and phy["configured"] and not phy["fault"] and
-                 link["traffic_ready"] and not link["ce_fault"])
+        ready = phy["configured"] and not phy["fault"] and link["traffic_ready"]
+        if sgmii:
+            ready &= phy["power_good"] == 3 and not link["ce_fault"]
+        else:
+            ready &= phy["rx_delay_ready"] and link["rx_clock_seen"]
         if args.expect == "loop":
             ready &= (phy["loop_mode"] and link["loop_mode"] and link["loop_done"] and
                       not link["loop_failed"] and link["loop_frames"] == 1024 and
-                      not link["rx_error_cycles"] and not status["mac"]["rx_bad_frames"])
+                      not link.get("rx_error_cycles", 0) and not status["mac"]["rx_bad_frames"])
         else:
             ready &= not phy["loop_mode"] and not link["loop_mode"] and phy["copper_ready"]
         if not ready:
