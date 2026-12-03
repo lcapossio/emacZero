@@ -113,6 +113,28 @@ set_property USER_CLOCK_ROOT X2Y4 [get_nets -of_objects [get_pins u_rxc/O]]
 opt_design
 place_design
 route_design
+
+# The RX clock insertion delay depends on the routed clock tree. If an
+# input path misses timing, center the calibrated data delay in the routed
+# setup/hold window. The final signoff still checks the actual paths.
+set rx_bus [get_ports {RGMII_RXD[*] RGMII_RX_CTL}]
+set rx_setup [get_property SLACK [get_timing_paths -from $rx_bus -max_paths 1 -setup]]
+set rx_hold [get_property SLACK [get_timing_paths -from $rx_bus -max_paths 1 -hold]]
+if {$rx_setup eq "" || $rx_hold eq ""} {error "Could not find timed RGMII RX paths"}
+if {$rx_setup < 0 || $rx_hold < 0} {
+    set delays [get_cells -hierarchical -filter {REF_NAME == IDELAYE3 && NAME =~ gen_rx_delay*}]
+    set current_delay [lsort -unique [get_property DELAY_VALUE $delays]]
+    if {[llength $delays] != 5 || [llength $current_delay] != 1} {
+        error "Expected five matching RGMII RX input delays"
+    }
+    # Shifting by half the slack difference balances both checks. UG571
+    # limits the calibrated UltraScale+ IDELAYE3 range to 0–1100 ps.
+    set centered_delay [expr {round($current_delay + 500.0 * ($rx_setup - $rx_hold))}]
+    set centered_delay [expr {max(0, min(1100, $centered_delay))}]
+    puts "RGMII RX input delay: $current_delay ps -> $centered_delay ps after routing"
+    set_property DELAY_VALUE $centered_delay $delays
+    update_timing -full
+}
 write_checkpoint -force $outdir/post_route.dcp
 report_route_status -file $outdir/route_status.rpt
 report_utilization -file $outdir/utilization.rpt
@@ -120,7 +142,7 @@ report_clocks -file $outdir/clocks.rpt
 report_clock_interaction -file $outdir/clock_interaction.rpt
 check_timing -verbose -file $outdir/check_timing.rpt
 report_timing_summary -report_unconstrained -file $outdir/timing.rpt
-report_timing -from [get_ports {RGMII_RXD[*] RGMII_RX_CTL}] -delay_type min_max \
+report_timing -from $rx_bus -delay_type min_max \
     -max_paths 10 -file $outdir/rgmii_rx_timing.rpt
 report_timing -to $tx_bus -delay_type min_max -max_paths 10 -file $outdir/rgmii_tx_timing.rpt
 report_pulse_width -warn_on_violation -file $outdir/pulse_width.rpt
