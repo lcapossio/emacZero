@@ -52,6 +52,19 @@ def read_probe(args, chain, width, marker, fields, mask=-1):
         eio.close()
 
 
+def expected_link_ready(phy, link, sgmii, mode):
+    ready = phy["configured"] and not phy["fault"] and link["traffic_ready"]
+    if sgmii:
+        ready = ready and phy["power_good"] == 3 and not link["ce_fault"]
+    else:
+        ready = ready and phy["rx_delay_ready"] and link["rx_clock_seen"]
+    if mode == "loop":
+        return (ready and phy["loop_mode"] and link["loop_mode"] and link["loop_done"] and
+                not link["loop_failed"] and link["loop_frames"] == 1024 and
+                not link.get("rx_error_cycles", 0))
+    return ready and not phy["loop_mode"] and not link["loop_mode"] and phy["copper_ready"]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1")
@@ -69,6 +82,7 @@ def main():
     if args.expect == "loop" and args.clear_mac:
         parser.error("Omit --clear-mac when using --expect loop to preserve the original MAC counters")
 
+    ready = True
     try:
         # The polling step and most recent MDIO result can change even on
         # an idle link. Require the rest of the status to agree twice.
@@ -82,7 +96,10 @@ def main():
             link = retry(read_probe, args, 3, 160, 0x1063 if sgmii else 0x1053,
                          LINK_FIELDS if sgmii else RGMII_LINK_FIELDS, ~0x007c if sgmii else -1)
             status["link"] = link
-            if args.mac or args.clear_mac or args.expect == "loop":
+            if args.expect:
+                ready = expected_link_ready(phy, link, sgmii, args.expect)
+            wants_mac = args.mac or args.clear_mac or args.expect == "loop"
+            if wants_mac and (not args.clear_mac or ready):
                 if not link["gmii_reset_n"]:
                     raise RuntimeError("The MAC domain is held in reset. Use --phy-only.")
                 status["mac"] = retry(mac_session, args, args.clear_mac)
@@ -91,21 +108,11 @@ def main():
         return 1
 
     print(json.dumps(status, indent=2))
-    if args.expect:
-        ready = phy["configured"] and not phy["fault"] and link["traffic_ready"]
-        if sgmii:
-            ready &= phy["power_good"] == 3 and not link["ce_fault"]
-        else:
-            ready &= phy["rx_delay_ready"] and link["rx_clock_seen"]
-        if args.expect == "loop":
-            ready &= (phy["loop_mode"] and link["loop_mode"] and link["loop_done"] and
-                      not link["loop_failed"] and link["loop_frames"] == 1024 and
-                      not link.get("rx_error_cycles", 0) and not status["mac"]["rx_bad_frames"])
-        else:
-            ready &= not phy["loop_mode"] and not link["loop_mode"] and phy["copper_ready"]
-        if not ready:
-            print(f"Expected {args.expect} mode has not passed", file=sys.stderr)
-            return 1
+    if args.expect == "loop":
+        ready = ready and not status["mac"]["rx_bad_frames"]
+    if not ready:
+        print(f"Expected {args.expect} mode has not passed", file=sys.stderr)
+        return 1
     return 0
 
 
