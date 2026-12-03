@@ -44,6 +44,7 @@ Usage:
 
 import argparse
 import json
+import math
 import os
 import socket
 import struct
@@ -203,11 +204,16 @@ class BlastReceiver:
 def report_rx(name, count, payload, r, nic_d, strict=False):
     ideal = line_rate_fps(payload)
     print("[%s] FPGA -> host, %d x %d-byte payload" % (name, count, payload))
-    rate = r["received"] / r["secs"] if r["secs"] else 0
+    timed_frames, timed_bytes = r["received"], r["bytes"]
+    if strict and timed_frames:
+        # The first receipt marks the start of the measured interval.
+        timed_frames -= 1
+        timed_bytes = max(0, timed_bytes - payload)
+    rate = timed_frames / r["secs"] if r["secs"] else 0
     print("  host app: %d received (%.4f%% lost), %.1f Mb/s payload, %.0f frames/s "
           "(%.2f%% of line rate), seq gaps %d, out of order %d, bad length %d"
           % (r["received"], 100.0 * (count - r["received"]) / count,
-             mbps(r["bytes"], r["secs"]), rate, 100.0 * rate / ideal,
+             mbps(timed_bytes, r["secs"]), rate, 100.0 * rate / ideal,
              r["seq_gaps"], r["out_of_order"], r["bad_len"]))
     ok = r["out_of_order"] == 0 and r["bad_len"] == 0
     if nic_d is not None:
@@ -224,7 +230,7 @@ def report_rx(name, count, payload, r, nic_d, strict=False):
                r["first_seq"] == 0 and r["last_seq"] == count - 1 and
                r["bytes"] == count * payload and not r["extra_packet"] and
                rate >= 0.99 * ideal and
-               (nic_d is None or nic_d["rx_drop"] == 0))
+               nic_d is not None and nic_d["rx_drop"] == 0)
         if r["extra_packet"]:
             print("  unexpected extra datagram after the burst")
     print("  %s" % ("PASS" if ok else "FAIL"))
@@ -270,7 +276,19 @@ def test_sweep(args):
 # --------------------------------------------------------------------------
 # host -> FPGA
 # --------------------------------------------------------------------------
-def send_iperf(board, count, payload, mbps_limit, out):
+def observe_sink(board, count, timeout):
+    """Return a sink snapshot and the host time by which it was observed."""
+    deadline = time.perf_counter() + timeout
+    while True:
+        remaining = max(0.001, deadline - time.perf_counter())
+        stats = query_stats(board, "G", timeout=remaining, tries=1)
+        observed = time.perf_counter()
+        if stats["packets"] >= count or observed >= deadline:
+            return stats, observed
+        time.sleep(min(0.01, deadline - observed))
+
+
+def send_iperf(board, count, payload, mbps_limit, out, *, observe_start=None):
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 8 << 20)
     sock.connect((board, SINK_PORT))
@@ -279,32 +297,52 @@ def send_iperf(board, count, payload, mbps_limit, out):
     pack = struct.pack_into
     gap = (payload * 8 / (mbps_limit * 1e6)) if mbps_limit else 0.0
     sent = errors = 0
+    first_received_by = last_submit = None
     t0 = time.perf_counter()
     next_t = t0
-    for i in range(count):
-        pack("!I", pkt, 0, i)
-        try:
-            send(pkt)
-            sent += 1
-        except OSError:
-            errors += 1
-        if gap:
-            next_t += gap
-            while time.perf_counter() < next_t:
-                pass
-    end = time.perf_counter()
-    sock.close()
+    try:
+        for i in range(count):
+            pack("!I", pkt, 0, i)
+            if i == count - 1:
+                last_submit = time.perf_counter()
+            try:
+                send(pkt)
+                sent += 1
+            except OSError:
+                errors += 1
+            if i == 0 and sent and observe_start is not None:
+                stats, observed = observe_sink(board, 1, observe_start)
+                if stats["packets"]:
+                    first_received_by = observed
+            if gap:
+                next_t += gap
+                while time.perf_counter() < next_t:
+                    pass
+        end = time.perf_counter()
+    finally:
+        sock.close()
     out.update({"sent": sent, "errors": errors, "secs": end - t0,
-                "start": t0, "end": end})
+                "start": t0, "end": end, "first_received_by": first_received_by,
+                "last_submit": last_submit})
+
+
+def finish_strict_tx(args, sent):
+    stats, received_by = observe_sink(args.board, sent["sent"], args.idle_timeout)
+    # send() may return while many packets are still queued at the host.
+    # The FPGA stats reply gives a conservative upper bound on receipt time.
+    sent["secs"] = received_by - sent["start"]
+    return stats
 
 
 def report_tx(name, payload, s, st, nic_d, strict=False):
     ideal = line_rate_fps(payload)
     rate = s["sent"] / s["secs"] if s["secs"] else 0
     print("[%s] host -> FPGA, %d x %d-byte payload" % (name, s["sent"], payload))
-    print("  host sent: %d in %.2f s, %.1f Mb/s payload, %.0f frames/s (%.2f%% of line rate), "
-          "send errors %d" % (s["sent"], s["secs"], mbps(s["sent"] * payload, s["secs"]),
-                              rate, 100.0 * rate / ideal, s["errors"]))
+    measurement = " through FPGA receipt" if strict else ""
+    print("  host sent: %d in %.2f s%s, %.1f Mb/s payload, %.0f frames/s "
+          "(%.2f%% of line rate), send errors %d" %
+          (s["sent"], s["secs"], measurement, mbps(s["sent"] * payload, s["secs"]),
+           rate, 100.0 * rate / ideal, s["errors"]))
     if nic_d is not None:
         print("  NIC: %d frames sent, tx errors %d, tx discards %d"
               % (nic_d["tx_pkts"], nic_d["tx_err"], nic_d["tx_drop"]))
@@ -321,7 +359,8 @@ def report_tx(name, payload, s, st, nic_d, strict=False):
         ok &= (s["errors"] == 0 and st["seq_gaps"] == 0 and st["out_of_order"] == 0 and
                st["first_seq"] == 0 and st["last_seq"] == s["sent"] - 1 and
                rate >= 0.99 * ideal and
-               (nic_d is None or (nic_d["tx_err"] == 0 and nic_d["tx_drop"] == 0)))
+               nic_d is not None and nic_d["tx_pkts"] >= s["sent"] and
+               nic_d["tx_err"] == 0 and nic_d["tx_drop"] == 0)
     print("  %s" % ("PASS" if ok else "FAIL"))
     return ok
 
@@ -331,8 +370,11 @@ def test_tx(args):
     nic0 = nic_counters(args.nic)
     s = {}
     send_iperf(args.board, args.count, 1472, args.tx_mbps, s)
-    time.sleep(0.5)
-    st = query_stats(args.board, "G")
+    if args.strict:
+        st = finish_strict_tx(args, s)
+    else:
+        time.sleep(0.5)
+        st = query_stats(args.board, "G")
     nic1 = nic_counters(args.nic)
     return report_tx("tx", 1472, s, st, nic_delta(nic0, nic1), args.strict)
 
@@ -345,19 +387,32 @@ def test_duplex(args):
     th.start()
     rx.trigger()
     s = {}
-    send_iperf(args.board, args.count, 1472, args.tx_mbps, s)
-    th.join()
-    time.sleep(0.5)
-    st = query_stats(args.board, "G")
+    try:
+        send_iperf(args.board, args.count, 1472, args.tx_mbps, s,
+                   observe_start=args.idle_timeout if args.strict else None)
+        if args.strict:
+            st = finish_strict_tx(args, s)
+    finally:
+        th.join()
+    if not args.strict:
+        time.sleep(0.5)
+        st = query_stats(args.board, "G")
     nic1 = nic_counters(args.nic)
     d = nic_delta(nic0, nic1)
     ok_rx = report_rx("duplex", args.count, 1472, rx.result, d, args.strict)
     ok_tx = report_tx("duplex", 1472, s, st, d, args.strict)
     overlap = 0.0
-    if rx.result["start"] is not None:
-        overlap = max(0.0, min(rx.result["end"], s["end"]) -
-                      max(rx.result["start"], s["start"]))
+    # For strict runs, the first positive sink snapshot is at or after
+    # the first arrival, and the final submission is before the last arrival.
+    tx_start = s["first_received_by"] if args.strict else s["start"]
+    tx_end = s["last_submit"] if args.strict else s["end"]
+    if rx.result["start"] is not None and tx_start is not None and tx_end is not None:
+        overlap = max(0.0, min(rx.result["end"], tx_end) -
+                      max(rx.result["start"], tx_start))
     print("  duplex overlap: %.2f s" % overlap)
+    if args.strict and overlap == 0:
+        print("  FAIL: no simultaneous traffic was observed")
+        return False
     if overlap < args.min_duplex_seconds:
         print("  FAIL: needed at least %.2f s of simultaneous traffic" % args.min_duplex_seconds)
         return False
@@ -404,7 +459,9 @@ def main():
     args = ap.parse_args()
     if not 0 < args.count < 2**31:
         ap.error("--count must be between 1 and 2147483647")
-    if args.min_duplex_seconds < 0 or args.idle_timeout <= 0 or args.tx_mbps < 0:
+    durations = (args.min_duplex_seconds, args.idle_timeout, args.tx_mbps)
+    if (any(not math.isfinite(value) or value < 0 for value in durations) or
+        args.idle_timeout == 0):
         ap.error("invalid duration, timeout or TX rate")
 
     tests = [t.strip() for t in args.tests.split(",") if t.strip()]
