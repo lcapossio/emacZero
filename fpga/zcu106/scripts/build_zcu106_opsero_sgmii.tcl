@@ -126,11 +126,7 @@ report_methodology -file $outdir/methodology.rpt
 report_cdc -details -file $outdir/cdc.rpt
 report_drc -file $outdir/drc.rpt
 
-set wns [get_property SLACK [get_timing_paths -max_paths 1 -setup]]
-set whs [get_property SLACK [get_timing_paths -max_paths 1 -hold]]
-puts "WNS = $wns ns, WHS = $whs ns"
-if {$wns eq "" || $whs eq "" || $wns < 0 || $whs < 0} {
-    error "Timing closure failed; see $outdir/timing.rpt"
-}
+source [file join [file dirname [info script]] opsero_timing_signoff.tcl]
+require_opsero_timing $outdir/timing.rpt
 write_bitstream -force $outdir/$top.bit
 puts "Bitstream: $outdir/$top.bit"
