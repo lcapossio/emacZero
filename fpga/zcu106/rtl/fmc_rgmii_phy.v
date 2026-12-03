@@ -6,10 +6,11 @@
 
 module fmc_rgmii_phy #(
     parameter [31:0] CLK_HZ = 50_000_000,
-    parameter [31:0] RESET_CYCLES = CLK_HZ / 100,
+    parameter [31:0] RESET_CYCLES = CLK_HZ / 100 + CLK_HZ / 1000,
     parameter [31:0] SETTLE_CYCLES = CLK_HZ / 100,
     parameter [31:0] POLL_CYCLES = CLK_HZ / 100,
-    parameter [31:0] MDIO_TIMEOUT_CYCLES = CLK_HZ / 1000
+    parameter [31:0] MDIO_TIMEOUT_CYCLES = CLK_HZ / 1000,
+    parameter [31:0] SOFT_RESET_TIMEOUT_CYCLES = CLK_HZ / 2 + CLK_HZ / 100
 ) (
     input  wire        clk,
     input  wire        rst_n,
@@ -44,10 +45,16 @@ module fmc_rgmii_phy #(
     // even when copper is down or forced into system loopback.
     localparam [15:0] MAC_MASK = 16'h6070;
     localparam [15:0] MAC_VALUE = 16'h0070;
+    // Allow the PHY to clear BMCR.RESET over multiple settle intervals.
+    // Round up the number of reads so the last check is at or after the
+    // timeout, before counting the MDIO transfer times.
+    localparam [31:0] SOFT_RESET_RETRIES = (SOFT_RESET_TIMEOUT_CYCLES - 1) / SETTLE_CYCLES;
+    localparam RETRY_BITS = SOFT_RESET_RETRIES == 0 ? 1 : $clog2(SOFT_RESET_RETRIES + 1);
 
     reg [3:0] state;
     reg [1:0] phase;
     reg [31:0] timer;
+    reg [RETRY_BITS-1:0] reset_retries;
     reg [4:0] reg_addr;
     reg [15:0] mask, value, write_data;
     reg update_reg;
@@ -121,6 +128,7 @@ module fmc_rgmii_phy #(
             phase <= READ;
             step <= SELECT_COPPER;
             timer <= 0;
+            reset_retries <= 0;
             write_data <= 0;
             loop_mode <= 0;
             phy_reset_n <= 0;
@@ -176,12 +184,17 @@ module fmc_rgmii_phy #(
                         if (phase == WRITE) begin
                             if (step == SOFT_RESET) begin
                                 step <= READ_RESET;
+                                reset_retries <= SOFT_RESET_RETRIES[RETRY_BITS-1:0];
                                 timer <= 0;
                                 state <= SETTLE;
                             end else begin
                                 phase <= VERIFY;
                                 state <= ISSUE;
                             end
+                        end else if (step == READ_RESET && read_data[15] && reset_retries != 0) begin
+                            reset_retries <= reset_retries - 1'b1;
+                            timer <= 0;
+                            state <= SETTLE;
                         end else if (read_data == 16'hffff ||
                                      ((phase == VERIFY || !update_reg) &&
                                       (read_data & verify_mask) != (value & verify_mask))) begin
