@@ -88,7 +88,9 @@ module fmc_sgmii_phy_bank #(
         for (port = 0; port < 4; port = port + 1) begin : gen_phy
             fmc_sgmii_phy_control #(
                 .RESET_CYCLES(RESET_CYCLES), .POLL_CYCLES(POLL_CYCLES),
-                .MDIO_TIMEOUT_CYCLES(MDIO_TIMEOUT_CYCLES)
+                .MDIO_TIMEOUT_CYCLES(MDIO_TIMEOUT_CYCLES),
+                // P0's 25 MHz CLK_OUT feeds P1..P3 on the OP080.
+                .KEEP_PHY_CLOCK(port == 0)
             ) u_control (
                 .clk(clk), .rst_n(rst_n), .power_good(power_good),
                 .loop_request(loop_request[port]), .loop_mode(loop_mode[port]),

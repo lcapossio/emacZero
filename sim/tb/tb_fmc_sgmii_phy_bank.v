@@ -12,6 +12,7 @@ module tb_fmc_sgmii_phy_bank;
     wire [63:0] phy_id2;
     wire mdc, mdio_o, mdio_oe;
     wire mdio_i = mdio_oe ? mdio_o : &phy_data;
+    wire p0_clock_alive = phy_reset_n[0] && !gen_peer[0].phy.basic_control[11];
 
     fmc_sgmii_phy_bank #(
         .CLK_HZ(1_000_000), .RESET_CYCLES(20), .POLL_CYCLES(3000),
@@ -31,15 +32,16 @@ module tb_fmc_sgmii_phy_bank;
                                         port == 2 ? 5'h0c : 5'h0f;
             fmc_sgmii_phy_model #(.PHY_ADDR(PHY_ADDR)) phy (
                 .mdc(mdc), .mdio_o(mdio_o), .mdio_oe(mdio_oe),
-                .phy_reset_n(phy_reset_n[port]), .link_up(link_up[port]),
+                .phy_reset_n(phy_reset_n[port] && (port == 0 || p0_clock_alive)),
+                .link_up(link_up[port]),
                 .wrong_id(wrong_id[port]), .phy_data(phy_data[port])
             );
             assign switch_settings[port] = phy.basic_control == 16'h1140 &&
                 phy.cfg2[7] && phy.phy_control[6:5] == 3 && phy.cfg4 == 16'h0021 &&
                 phy.sgmii_control == 0 && phy.bist_control == 0;
-            assign loop_settings[port] = phy.basic_control == 16'h0140 &&
+            assign loop_settings[port] = phy.basic_control == (port == 0 ? 16'h4140 : 16'h0140) &&
                 !phy.cfg2[7] && phy.phy_control[6:5] == 0 && phy.cfg4 == 16'h0021 &&
-                phy.sgmii_control == 0 && phy.bist_control == 4;
+                phy.sgmii_control == 0 && phy.bist_control == (port == 0 ? 0 : 4);
         end
     endgenerate
 
@@ -52,11 +54,18 @@ module tb_fmc_sgmii_phy_bank;
         end
 
     reg check_other_ports = 0;
+    reg check_p0_clock = 0;
+    always @(negedge p0_clock_alive)
+        if (check_p0_clock) $fatal(1, "P0 mode change stopped the shared PHY clock");
     always @(negedge clk)
         if (check_other_ports && ((configured & 4'b1101) !== 4'b1101 ||
                                   (phy_reset_n & 4'b1101) !== 4'b1101 ||
                                   (fault & 4'b1101) !== 0))
             $fatal(1, "P1 reset disrupted another PHY");
+    always @(negedge clk)
+        if (check_p0_clock && (configured[3:1] !== 3'b111 || copper_ready[3:1] !== 3'b111 ||
+                               fault !== 0 || gen_peer[0].phy.digital_restart !== 0))
+            $fatal(1, "P0 mode change disrupted another PHY or restarted the clock source");
 
     task remove_power;
         begin
@@ -105,6 +114,22 @@ module tb_fmc_sgmii_phy_bank;
         if (loop_mode !== 0 || switch_settings !== 4'hf)
             $fatal(1, "All ports did not return to switch mode");
         check_other_ports = 0;
+
+        // Keep the three dependent PHYs active across both P0 transitions.
+        wait (dut.busy && dut.owner == 0);
+        @(negedge clk);
+        check_p0_clock = 1;
+        loop_request[0] = 1;
+        wait (!configured[0]);
+        wait (configured[0]);
+        if (loop_settings !== 4'b0001 || copper_ready !== 4'b1110)
+            $fatal(1, "P0 did not enter reset-free MII loopback");
+        @(negedge clk) loop_request[0] = 0;
+        wait (!configured[0]);
+        wait (copper_ready == 4'hf);
+        if (loop_mode !== 0 || switch_settings !== 4'hf)
+            $fatal(1, "P0 did not exit MII loopback");
+        @(negedge clk) check_p0_clock = 0;
         remove_power;
 
         $display("PASS: four addressed PHYs, fair grants, fault isolation and independent mode changes");

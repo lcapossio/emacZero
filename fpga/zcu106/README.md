@@ -517,14 +517,16 @@ vivado -mode batch -source fpga/zcu106/scripts/build_zcu106_opsero_sgmii_4port.t
 python build_and_test.py --opsero-only
 ```
 
-The Vivado 2025.2 build on the XCZU7EV routed all four GT channels with
-zero routing and DRC errors. Routed setup, hold, and pulse-width slack
-were +2.361 ns, +0.010 ns, and +0.543 ns.
+The initial four-port Vivado 2025.2 build on the XCZU7EV routed all four GT
+channels with zero routing and DRC errors. Its setup, hold, and pulse-width
+slack were +2.361 ns, +0.010 ns, and +0.543 ns.
 
-DIP0 selects cable-free PHY loopback on all four ports. LED bits 0 through
-3 indicate ready lanes P0 through P3, and bits 4 through 7 indicate
-the corresponding lane faults. The four-port image provides read-only
-JTAG PHY and link snapshots and per-lane UDP statistics.
+DIP0 selects cable-free PHY loopback on all four ports. P0 uses MII loopback
+and keeps its DP83867 running on mode changes because its 25 MHz CLK_OUT
+feeds the other three PHYs. P1 through P3 use near-end digital loopback.
+LED bits 0 through 3 indicate ready lanes P0 through P3, and bits 4 through
+7 indicate the corresponding lane faults. The four-port image provides
+read-only JTAG PHY and link snapshots and per-lane UDP statistics.
 
 ```bash
 python fpga/zcu106/scripts/opsero_sgmii_status.py --fmc-port 0 --expect loop

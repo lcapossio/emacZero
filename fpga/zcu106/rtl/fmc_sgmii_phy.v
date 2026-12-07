@@ -2,9 +2,8 @@
 // Copyright (c) 2026 Leonardo Capossio - bard0 design
 //
 // Single-port DP83867 wrapper and reusable PHY controller for the OP080.
-// The free-running clock allows PHY setup
-// even when the PCS user clock has stopped. The PHY is reset on each mode
-// change so no loopback or negotiation state can leak into the next run.
+// The free-running clock allows PHY setup even when the PCS user clock
+// has stopped. The single-port design hard-resets the PHY on mode changes.
 
 module fmc_sgmii_phy #(
     parameter [31:0] CLK_HZ = 50_000_000,
@@ -63,7 +62,8 @@ endmodule
 module fmc_sgmii_phy_control #(
     parameter [31:0] RESET_CYCLES = 500_000,
     parameter [31:0] POLL_CYCLES = 500_000,
-    parameter [31:0] MDIO_TIMEOUT_CYCLES = 50_000
+    parameter [31:0] MDIO_TIMEOUT_CYCLES = 50_000,
+    parameter KEEP_PHY_CLOCK = 0
 ) (
     input  wire        clk,
     input  wire        rst_n,
@@ -144,7 +144,9 @@ module fmc_sgmii_phy_control #(
             BASIC_CONTROL: begin
                 address = 16'h0000;
                 mask = 16'h7f40;
-                value = loop_mode ? 16'h0140 : 16'h1340;
+                // OP080 P0 uses BMCR MII loopback with its 25 MHz output
+                // running. The deeper digital loopback needs a PHY restart.
+                value = loop_mode ? (KEEP_PHY_CLOCK ? 16'h4140 : 16'h0140) : 16'h1340;
             end
             LOOP_CONTROL: begin
                 address = 16'h00fe;
@@ -159,7 +161,7 @@ module fmc_sgmii_phy_control #(
             BIST_CONTROL: begin
                 address = 16'h0016;
                 mask = 16'hf0ff;  // Disable PHY generator and other loop modes.
-                value = loop_mode ? 16'h0004 : 16'h0000;
+                value = loop_mode && !KEEP_PHY_CLOCK ? 16'h0004 : 16'h0000;
             end
             CLEAR_LINK_LATCH, BASIC_STATUS: address = 16'h0001;
             PHY_STATUS: address = 16'h0011;
@@ -187,6 +189,7 @@ module fmc_sgmii_phy_control #(
     assign fault = state == FAULT;
     wire invalid_read = (cmd_rdata == 16'hffff);
     wire link_resolved = (cmd_rdata[15:13] == 3'b101) && (cmd_rdata[11:10] == 2'b11);
+    wire keep_running = KEEP_PHY_CLOCK && power_good && phy_reset_n;
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -205,11 +208,11 @@ module fmc_sgmii_phy_control #(
             last_read <= 0;
             updated_data <= 0;
         end else if (!power_good || loop_request != loop_mode) begin
-            state <= HOLD_RESET;
+            state <= keep_running ? SETTLE : HOLD_RESET;
             step <= ID1;
             cycles <= 0;
             loop_mode <= loop_request;
-            phy_reset_n <= 0;
+            phy_reset_n <= keep_running;
             configured <= 0;
             copper_ready <= 0;
             phy_id1 <= 0;
@@ -294,7 +297,8 @@ module fmc_sgmii_phy_control #(
                                     state <= FAULT;
                                 end else begin
                                     if (step == BIST_CONTROL) configured <= 1;
-                                    step <= (step == BASIC_CONTROL && !loop_mode) ? BIST_CONTROL : step + 1;
+                                    step <= (step == BASIC_CONTROL && (!loop_mode || KEEP_PHY_CLOCK)) ?
+                                        BIST_CONTROL : step + 1;
                                     state <= PREPARE;
                                 end
                             end
