@@ -11,12 +11,12 @@ module tb_fmc_sgmii_switch;
     reg [3:0] port_up = 0, mac_reset_n = 0, rx_valid = 0, rx_sof = 0,
         rx_last = 0, rx_error = 0, tx_ready = 4'hf;
     reg [31:0] rx_data = 0;
-    reg check_sequences = 0;
+    reg check_broadcast = 0, check_sequences = 0;
     wire [31:0] tx_data;
     wire [3:0] tx_valid, tx_last;
     wire [127:0] rx_drops, tx_frames;
 
-    fmc_sgmii_switch #(.AGE_TICK_CYCLES(1000), .FDB_AGE_TICKS(4)) dut (
+    fmc_sgmii_switch #(.AGE_TICK_CYCLES(4000), .FDB_AGE_TICKS(4)) dut (
         .clk(clk), .rst_n(rst_n), .port_up(port_up), .mac_reset_n(mac_reset_n),
         .rx_data(rx_data), .rx_valid(rx_valid), .rx_sof(rx_sof), .rx_last(rx_last), .rx_error(rx_error),
         .tx_data(tx_data), .tx_valid(tx_valid), .tx_last(tx_last), .tx_ready(tx_ready),
@@ -72,6 +72,8 @@ module tb_fmc_sgmii_switch;
         integer offset = 0;
         reg [7:0] seq = 0;
         localparam [7:0] PARTNER = port ^ 1;
+        reg [3:0] broadcast_sources = 0;
+        integer source_port;
         reg [11:0] length;
         assign last_len[12*port +: 12] = length;
         assign last_dst[48*port +: 48] = dst;
@@ -91,6 +93,15 @@ module tb_fmc_sgmii_switch;
                     else if (data !== (tag ^ offset[7:0]))
                         $fatal(1, "Port %0d corrupted byte %0d", port, offset);
                     if (tx_last[port]) begin
+                        if (check_broadcast) begin
+                            if (dst !== BROADCAST || src < A || src > D || offset != 59)
+                                $fatal(1, "Port %0d received an unexpected broadcast frame", port);
+                            source_port = src - A;
+                            if (source_port == port || broadcast_sources[source_port])
+                                $fatal(1, "Port %0d received a reflected or duplicate broadcast from P%0d",
+                                       port, source_port);
+                            broadcast_sources[source_port] = 1;
+                        end
                         if (check_sequences) begin
                             if (tag !== (8'h20 + PARTNER*8'd8 + seq) ||
                                 dst !== A + port || src !== A + PARTNER || offset != 59)
@@ -136,6 +147,7 @@ module tb_fmc_sgmii_switch;
         baseline = 0;
 
         // Four simultaneous completions must all learn and flood without reflection.
+        check_broadcast = 1;
         fork
             frame(0, BROADCAST, A, 60, 1, 0);
             frame(1, BROADCAST, B, 60, 2, 0);
@@ -143,6 +155,7 @@ module tb_fmc_sgmii_switch;
             frame(3, BROADCAST, D, 60, 4, 0);
         join
         expect_delta(3, 3, 3, 3);
+        check_broadcast = 0;
 
         // Two full-duplex pairs carry back-to-back unicast. No frame floods.
         check_sequences = 1;
@@ -182,16 +195,29 @@ module tb_fmc_sgmii_switch;
         // Learn B, then let it age and confirm flooding again.
         frame(1, D, B, 60, 19, 0);
         expect_delta(0, 0, 0, 1);
-        repeat (5000) @(negedge clk);
+        repeat (17000) @(negedge clk);
         frame(0, B, A, 60, 20, 0);
         expect_delta(0, 1, 1, 1);
 
         frame(1, A, B, 60, 21, 0);
         expect_delta(1, 0, 0, 0);
+        // Five full-size frames fit in 8 KiB. Abandon the partially written
+        // sixth without disturbing the completed frames or the ring pointers.
         tx_ready[1] = 0;
-        for (i = 0; i < 5; i = i + 1) frame(0, B, A, 60, 8'd22 + i[7:0], 0);
+        for (i = 0; i < 6; i = i + 1) frame(0, B, A, 1514, 8'd100 + i[7:0], 0);
         if (rx_drops !== 5 || tx_valid[1] !== 1)
-            $fatal(1, "A full queue did not drop only the excess frame");
+            $fatal(1, "A full byte ring did not drop only the excess frame");
+        tx_ready[1] = 1;
+        expect_delta(0, 5, 0, 0);
+        if (last_tag[15:8] !== 104 || last_len[23:12] !== 1514)
+            $fatal(1, "Byte-ring overflow corrupted a committed frame");
+
+        frame(1, A, B, 60, 21, 0);
+        expect_delta(1, 0, 0, 0);
+        tx_ready[1] = 0;
+        for (i = 0; i < 33; i = i + 1) frame(0, B, A, 60, 8'd22 + i[7:0], 0);
+        if (rx_drops !== 6 || tx_valid[1] !== 1)
+            $fatal(1, "A full descriptor ring did not drop only the excess frame");
         port_up[1] = 0;
         repeat (6) @(negedge clk);
         tx_ready[1] = 1;
@@ -218,6 +244,17 @@ module tb_fmc_sgmii_switch;
         tx_ready[1] = 1;
         frame(0, B, A, 60, 25, 0);
         expect_delta(0, 1, 1, 1); // A port reset invalidates its learned addresses.
+
+        // Self-addressed traffic should learn without a flood or a stale unicast
+        // whether this is a new station or it has moved from another port.
+        frame(0, UNKNOWN, UNKNOWN, 60, 26, 0);
+        expect_delta(0, 0, 0, 0);
+        frame(1, UNKNOWN, B, 60, 27, 0);
+        expect_delta(1, 0, 0, 0);
+        frame(2, UNKNOWN, UNKNOWN, 60, 28, 0);
+        expect_delta(0, 0, 0, 0);
+        frame(1, UNKNOWN, B, 60, 29, 0);
+        expect_delta(0, 0, 1, 0);
         $display("PASS: learning, flooding, four-way unicast, age, collision, drops and link loss");
         $display("ALL TESTS PASSED");
         $finish;

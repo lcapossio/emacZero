@@ -7,7 +7,8 @@ module tb_fmc_sgmii_switch_gmii;
     always #4 clk = !clk;
     reg board_reset = 1;
     reg [3:0] configured = 0, loop_mode = 4'hf;
-    reg monitor_frames = 0, check_unicast = 0;
+    reg monitor_frames = 0, check_broadcast = 0, check_unicast = 0, check_mixed = 0;
+    reg [3:0] pcs_isolate = 0;
     reg [31:0] incoming = 0;
     reg [3:0] incoming_dv = 0;
     wire [31:0] gmii_tx;
@@ -43,7 +44,8 @@ module tb_fmc_sgmii_switch_gmii;
         fmc_sgmii_mac_lane #(.MAC_ADDR(48'h020000000001 + port), .SWITCH_PORT(1)) lane (
             .clk(clk), .board_reset(board_reset), .phy_configured(configured[port]),
             .phy_loop_mode(loop_mode[port]), .copper_ready(1'b1), .pcs_resetdone(1'b1),
-            .pcs_clk_en(1'b1), .pcs_isolate(1'b0), .pcs_status(loop_mode[port] ? 16'h0002 : 16'h1883),
+            .pcs_clk_en(1'b1), .pcs_isolate(pcs_isolate[port]),
+            .pcs_status(loop_mode[port] ? 16'h0002 : 16'h1883),
             .pcs_rxd(loop_mode[port] ? gmii_tx[8*port +: 8] : incoming[8*port +: 8]),
             .pcs_rx_dv(loop_mode[port] ? gmii_en[port] : incoming_dv[port]), .pcs_rx_er(1'b0),
             .pcs_txd(gmii_tx[8*port +: 8]), .pcs_tx_en(gmii_en[port]), .pcs_tx_er(gmii_er[port]),
@@ -66,10 +68,16 @@ module tb_fmc_sgmii_switch_gmii;
         reg [31:0] fcs;
         reg [47:0] dst, src;
         reg [7:0] seq = 0;
+        reg [7:0] mixed_seq = 0;
         localparam [7:0] PARTNER = port ^ 1;
+        reg [3:0] broadcast_sources = 0;
+        integer source_port;
         assign wire_frames[8*port +: 8] = frames;
         assign last_dst[48*port +: 48] = dst;
         assign last_src[48*port +: 48] = src;
+        always @(negedge mac_reset[port])
+            if (!board_reset && $time % 8 != 4)
+                $fatal(1, "P%0d MAC reset asserted between fabric clock edges", port);
         always @(posedge clk) if (monitor_frames) begin
             if (gmii_er[port]) $fatal(1, "P%0d raised TX_ER", port);
             if (gmii_en[port]) begin
@@ -89,6 +97,14 @@ module tb_fmc_sgmii_switch_gmii;
                     $fatal(1, "P%0d forwarded frame FCS mismatch", port);
                 dst = {frame[8], frame[9], frame[10], frame[11], frame[12], frame[13]};
                 src = {frame[14], frame[15], frame[16], frame[17], frame[18], frame[19]};
+                if (check_broadcast) begin
+                    if (dst !== 48'hffffffffffff || src < FIRST_MAC || src >= FIRST_MAC+48'd4 || offset != 72)
+                        $fatal(1, "P%0d received an unexpected broadcast frame", port);
+                    source_port = src - FIRST_MAC;
+                    if (source_port == port || broadcast_sources[source_port])
+                        $fatal(1, "P%0d received a reflected or duplicate broadcast from P%0d", port, source_port);
+                    broadcast_sources[source_port] = 1;
+                end
                 if (check_unicast) begin
                     if (dst !== FIRST_MAC + port || src !== FIRST_MAC + PARTNER)
                         $fatal(1, "P%0d unexpected unicast DA or SA at sequence %0d", port, seq);
@@ -98,6 +114,15 @@ module tb_fmc_sgmii_switch_gmii;
                         if (frame[i+8] !== (i[7:0] ^ PARTNER ^ seq))
                             $fatal(1, "P%0d payload mismatch at sequence %0d byte %0d", port, seq, i);
                     seq = seq + 1'b1;
+                end
+                if (check_mixed) begin
+                    if (port != 1 || dst !== FIRST_MAC+48'd1 || src !== FIRST_MAC ||
+                        offset != (mixed_seq == 0 ? 1526 : 72))
+                        $fatal(1, "Unexpected mixed-size frame on P%0d at sequence %0d", port, mixed_seq);
+                    for (i = 12; i < offset-12; i = i + 1)
+                        if (frame[i+8] !== (i[7:0] ^ mixed_seq))
+                            $fatal(1, "Mixed-size payload mismatch at sequence %0d byte %0d", mixed_seq, i);
+                    mixed_seq = mixed_seq + 1'b1;
                 end
                 frames = frames + 1'b1;
                 offset = 0;
@@ -157,6 +182,9 @@ module tb_fmc_sgmii_switch_gmii;
         end
     endtask
 
+    integer i;
+    reg [127:0] drops_before_mix;
+    reg [31:0] tx_before_flap;
     initial begin
         repeat (8) @(negedge clk);
         board_reset = 0;
@@ -169,7 +197,9 @@ module tb_fmc_sgmii_switch_gmii;
         loop_mode = 0;
         configured = 4'hf;
         wait (&fabric_up);
-        @(negedge clk) monitor_frames = 1;
+        @(negedge clk);
+        monitor_frames = 1;
+        check_broadcast = 1;
 
         fork
             send_frame(0, 48'hffffffffffff, 60, 0, 0);
@@ -179,7 +209,9 @@ module tb_fmc_sgmii_switch_gmii;
         join
         wait (wire_frames == 32'h03030303);
 
-        @(negedge clk) check_unicast = 1;
+        @(negedge clk);
+        check_broadcast = 0;
+        check_unicast = 1;
         fork
             stream_pair(0, 60,   FIRST_MAC+48'd1);
             stream_pair(1, 60,   FIRST_MAC);
@@ -194,7 +226,49 @@ module tb_fmc_sgmii_switch_gmii;
         repeat (500) @(negedge clk);
         if (wire_frames !== 32'h06060606 || fault !== 0)
             $fatal(1, "MAC/PCS integration leaked a corrupt frame or reported a fault");
-        $display("PASS: four real MACs, isolated PHY loopback, four-way forwarding, FCS and IFG");
+
+        @(negedge clk);
+        check_unicast = 0;
+        check_mixed = 1;
+        drops_before_mix = rx_drops;
+        send_frame(0, FIRST_MAC+48'd1, 1514, 0, 0);
+        for (i = 1; i < 15; i = i + 1)
+            send_frame(0, FIRST_MAC+48'd1, 60, 0, i[7:0]);
+        wait (wire_frames == 32'h06061506);
+        @(negedge clk) check_mixed = 0;
+        if (rx_drops !== drops_before_mix)
+            $fatal(1, "Uncontended mixed-size traffic dropped ingress frames");
+
+        // Interrupt P1 after its MAC has accepted a complete frame but
+        // before the GMII FIFO starts sending it. No old frame may reappear.
+        tx_before_flap = tx_frames[63:32];
+        send_frame(0, FIRST_MAC+48'd1, 1514, 0, 0);
+        wait (tx_frames[63:32] == tx_before_flap + 1);
+        @(negedge clk);
+        if (gmii_en[1]) $fatal(1, "The pre-loss frame was already on the wire");
+        pcs_isolate[1] = 1;
+        repeat (5) @(negedge clk);
+        if (mac_reset[1] || fabric_up !== 4'b1101)
+            $fatal(1, "P1 link loss did not flush its MAC independently");
+        pcs_isolate[1] = 0;
+        wait (&fabric_up);
+        repeat (2000) @(negedge clk);
+        if (wire_frames !== 32'h06061506)
+            $fatal(1, "A frame queued before link loss leaked after recovery");
+
+        // Reconfigure P1 away from a fabric edge. Its reset must still
+        // assert on a fabric edge, and the other ports stay available.
+        #1 configured[1] = 0;
+        repeat (10) @(negedge clk);
+        if (mac_reset[1] || fabric_up !== 4'b1101)
+            $fatal(1, "P1 PHY reconfiguration disturbed another lane");
+        configured[1] = 1;
+        wait (&fabric_up);
+        send_frame(1, FIRST_MAC, 60, 0, 0);
+        wait (wire_frames == 32'h06061507);
+        send_frame(0, FIRST_MAC+48'd1, 60, 0, 0);
+        wait (wire_frames == 32'h06061607);
+        $display("PASS: four MACs, loopback isolation, mixed sizes, link flush, FCS and IFG");
         $display("ALL TESTS PASSED");
         $finish;
     end

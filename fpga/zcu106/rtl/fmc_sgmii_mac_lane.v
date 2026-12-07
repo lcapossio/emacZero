@@ -29,20 +29,52 @@ module fmc_sgmii_mac_lane #(
     input  wire [31:0] switch_rx_drops,
     input  wire [22:0] switch_tx_count
 );
-    wire reset_request = board_reset || !phy_configured || !pcs_resetdone;
-    (* ASYNC_REG = "TRUE" *) reg [2:0] reset_sync;
-    always @(posedge clk or posedge reset_request)
-        if (reset_request) reset_sync <= 0;
-        else reset_sync <= {reset_sync[1:0], 1'b1};
-    wire rst_n = reset_sync[2];
-    assign mac_reset_n = rst_n;
+    wire rst_n, loop_mode, link_present;
 
     (* ASYNC_REG = "TRUE" *) reg [2:0] phy_meta, phy_sync;
     always @(posedge clk) begin
         phy_meta <= {phy_configured, phy_loop_mode, copper_ready};
         phy_sync <= phy_meta;
     end
-    wire loop_mode = phy_sync[1];
+    generate if (SWITCH_PORT) begin : gen_switch_reset
+        // Per-port controls enter the live fabric synchronously. The common
+        // board reset may assert asynchronously because it also resets the fabric.
+        (* ASYNC_REG = "TRUE" *) reg pcs_done_meta, pcs_done_sync;
+        reg [2:0] control_reset;
+        reg mac_running, mode;
+        wire phy_ready = phy_sync[2] && pcs_done_sync && phy_sync[1] == mode;
+        always @(posedge clk or posedge board_reset) begin
+            if (board_reset) begin
+                pcs_done_meta <= 0;
+                pcs_done_sync <= 0;
+                control_reset <= 0;
+                mac_running <= 0;
+                mode <= 0;
+            end else begin
+                pcs_done_meta <= pcs_resetdone;
+                pcs_done_sync <= pcs_done_meta;
+                if (!mac_running) mode <= phy_sync[1];
+                if (!phy_ready) control_reset <= 0;
+                else control_reset <= {control_reset[1:0], 1'b1};
+                // Link loss flushes frames already handed to the MAC's FIFOs.
+                // PCS negotiation stays active independently of the MAC.
+                mac_running <= control_reset[2] && phy_ready && link_present;
+            end
+        end
+        assign rst_n = control_reset[2];
+        assign mac_reset_n = mac_running;
+        assign loop_mode = mode;
+    end else begin : gen_endpoint_reset
+        wire reset_request = board_reset || !phy_configured || !pcs_resetdone;
+        (* ASYNC_REG = "TRUE" *) reg [2:0] reset_sync;
+        always @(posedge clk or posedge reset_request)
+            if (reset_request) reset_sync <= 0;
+            else reset_sync <= {reset_sync[1:0], 1'b1};
+        assign rst_n = reset_sync[2];
+        assign mac_reset_n = rst_n;
+        assign loop_mode = phy_sync[1];
+    end endgenerate
+
     assign switch_up = traffic_ready && !loop_mode;
     assign pcs_signal_detect = phy_sync[2];
     assign pcs_an_enable = !loop_mode;
@@ -66,8 +98,8 @@ module fmc_sgmii_mac_lane #(
                         (SWITCH_PORT ? 32'h27 : IP_ADDR);
     wire awready, wready, bvalid;
     wire [1:0] bresp;
-    always @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always @(posedge clk or negedge mac_reset_n) begin
+        if (!mac_reset_n) begin
             address_step <= 0;
             aw_pending <= 1;
             w_pending <= 1;
@@ -92,11 +124,11 @@ module fmc_sgmii_mac_lane #(
     wire [7:0] mac_txd;
     wire mac_tx_en, mac_tx_er;
     fmc_sgmii_link_gate u_gate (
-        .clk(clk), .rst_n(rst_n && address_ready), .loop_mode(loop_mode),
+        .clk(clk), .rst_n(mac_reset_n && address_ready), .loop_mode(loop_mode),
         .copper_ready(phy_sync[0]), .pcs_status(pcs_status), .pcs_isolate(pcs_isolate),
         .pcs_clk_en(pcs_clk_en), .tx_active(mac_tx_en || mac_tx_er),
         .rx_active(pcs_rx_dv || pcs_rx_er), .enable_tx(enable_tx), .enable_rx(enable_rx),
-        .traffic_ready(traffic_ready), .ce_fault(ce_fault)
+        .traffic_ready(traffic_ready), .ce_fault(ce_fault), .link_present(link_present)
     );
     assign pcs_txd = enable_tx ? mac_txd : 8'd0;
     assign pcs_tx_en = enable_tx && mac_tx_en;
@@ -105,12 +137,12 @@ module fmc_sgmii_mac_lane #(
     wire loop_done, loop_failed;
     wire [31:0] loop_frames, blast_frames;
     zcu106_eth_demo #(.OUR_MAC(MAC_ADDR), .ENABLE_LOOP_TEST(1), .RAW_FRAME_PORT(SWITCH_PORT)) u_demo (
-        .clk(clk), .rst_n(rst_n),
+        .clk(clk), .rst_n(mac_reset_n),
         .gmii_txd(mac_txd), .gmii_tx_en(mac_tx_en), .gmii_tx_er(mac_tx_er),
         .gmii_rxd(pcs_rxd), .gmii_rx_dv(enable_rx && pcs_rx_dv),
         .gmii_rx_er(enable_rx && pcs_rx_er), .rx_frame(), .tx_frame(),
-        .s_axi_awaddr(awaddr), .s_axi_awvalid(rst_n && aw_pending), .s_axi_awready(awready),
-        .s_axi_wdata(wdata), .s_axi_wstrb(4'hf), .s_axi_wvalid(rst_n && w_pending),
+        .s_axi_awaddr(awaddr), .s_axi_awvalid(mac_reset_n && aw_pending), .s_axi_awready(awready),
+        .s_axi_wdata(wdata), .s_axi_wstrb(4'hf), .s_axi_wvalid(mac_reset_n && w_pending),
         .s_axi_wready(wready), .s_axi_bresp(bresp), .s_axi_bvalid(bvalid), .s_axi_bready(1'b1),
         .s_axi_araddr(8'd0), .s_axi_arvalid(1'b0), .s_axi_arready(),
         .s_axi_rdata(), .s_axi_rresp(), .s_axi_rvalid(), .s_axi_rready(1'b1),
@@ -133,6 +165,6 @@ module fmc_sgmii_mac_lane #(
     assign link_probe = {SWITCH_PORT ? 16'h1473 : 16'h1463, SWITCH_PORT ? switch_tx_count : 23'd0,
                          address_fault, loop_failed, loop_done,
                          ce_fault, traffic_ready, pcs_isolate, pcs_clk_en, loop_mode,
-                         rst_n, loop_frames, SWITCH_PORT ? switch_rx_drops : blast_frames,
+                         mac_reset_n, loop_frames, SWITCH_PORT ? switch_rx_drops : blast_frames,
                          rx_error_cycles, pcs_status};
 endmodule

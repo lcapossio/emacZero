@@ -17,14 +17,15 @@ module fmc_sgmii_link_gate (
     output wire        enable_tx,
     output wire        enable_rx,
     output wire        traffic_ready,
-    output reg         ce_fault
+    output reg         ce_fault,
+    output wire        link_present
 );
     // PG047 status bits: link valid, code group sync, remote copper link,
     // negotiated speed and duplex. Forced loopback requires only PCS sync.
     wire normal_link = copper_ready && pcs_status[0] && pcs_status[7] &&
         (pcs_status[12:10] == 3'b110);
-    wire usable_link = rst_n && !pcs_isolate && pcs_status[1] &&
-        (loop_mode || normal_link);
+    assign link_present = !pcs_isolate && pcs_status[1] && (loop_mode || normal_link);
+    wire usable_link = rst_n && link_present;
     wire ready_now = usable_link && pcs_clk_en && !ce_fault;
     reg tx_armed, rx_armed;
 

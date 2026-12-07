@@ -554,22 +554,25 @@ full-duplex ports in one forwarding domain. It preserves 802.1Q and 802.1ad
 tags up to 1522 wire bytes. It learns source MAC addresses,
 ages entries after 300 seconds, and floods group traffic and unknown
 destinations to eligible ports. Link-local bridge control addresses are
-filtered. Four packet slots per ingress hold validated frames. Egress
+filtered. Each ingress stores validated frames in an 8 KiB byte ring with
+32 frame descriptors, so short frames share space with long frames. Egress
 arbitration is round-robin over the eligible ingress heads. A congested
 egress can delay the other traffic behind that ingress head. If the ingress
 queue fills, the switch drops whole incoming frames and increments its
 drop counter. Use it in a loop-free topology.
 
 DIP0 still runs the cable-free PHY test, with all four ports excluded from
-forwarding in that mode. Stop traffic before reading the JTAG diagnostics.
+forwarding in that mode. Loss of the PCS link flushes that lane's MAC FIFOs
+while the PCS keeps negotiating. Stop traffic before reading the JTAG diagnostics.
 The drop counter counts discarded frames presented to the switching fabric.
 The transmit counter exposes the low 23 bits of completed transfers into
 that port's MAC.
 
 Vivado 2025.2 routed the switch with setup, hold, and pulse-width slack of
-+2.815 ns, +0.010 ns, and +0.543 ns and zero routing or DRC errors. The
++2.330 ns, +0.011 ns, and +0.537 ns and zero routing or DRC errors. The
 Opsero simulation suite checks four-way frame forwarding, sequence and
-payload integrity, FCS, interframe gaps, and PHY-loopback isolation.
+payload integrity, FCS, interframe gaps, mixed-size traffic, link-loss
+recovery, and PHY-loopback isolation.
 Board traffic and aggregate throughput measurements are pending.
 
 ## Opsero Ethernet FMC (RGMII)

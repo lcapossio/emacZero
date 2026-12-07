@@ -62,7 +62,11 @@ module fmc_sgmii_switch #(
     wire [15:0] scan_age = epoch - fdb_stamp[age_cursor];
     wire hit = !dst[40] && fdb_valid[dst_hash] && fdb_mac[dst_hash] == dst &&
         port_up[fdb_port[dst_hash]] && dst_age < FDB_AGE_TICKS;
-    wire [3:0] recipients = port_up[lookup_port] ?
+    wire learnable_src = !src[40] && src != 0;
+    // A self-addressed frame identifies its current port even if the FDB
+    // is empty or still points to the port it has just moved from.
+    wire self_addressed = learnable_src && dst == src;
+    wire [3:0] recipients = port_up[lookup_port] && !self_addressed ?
         port_up & ~(4'b0001 << lookup_port) & (hit ? 4'b0001 << fdb_port[dst_hash] : 4'hf) : 4'd0;
 
     integer entry;
@@ -91,7 +95,7 @@ module fmc_sgmii_switch #(
             if (lookup_valid) begin
                 lookup_valid <= 0;
                 classify_next <= lookup_port + 1'b1;
-                if (port_up[lookup_port] && !src[40] && src != 0) begin
+                if (port_up[lookup_port] && learnable_src) begin
                     fdb_valid[src_hash] <= 1;
                     fdb_mac[src_hash] <= src;
                     fdb_port[src_hash] <= lookup_port;
@@ -214,15 +218,22 @@ module fmc_sgmii_switch_ingress #(
     input wire [43:0] read_offset,
     output wire [31:0] mem_data
 );
-    // Four packet slots. Each slot holds a standard Ethernet frame (without FCS).
-    reg [2:0] head, tail;
-    wire [1:0] head_slot = head[1:0];
-    wire [1:0] tail_slot = tail[1:0];
-    wire full = head_slot == tail_slot && head[2] != tail[2];
-    reg [1:0] classify_slot;
-    reg [3:0] classified;
-    reg [3:0] pending [0:3];
-    reg [10:0] last_offset [0:3];
+    // Short frames share the same byte ring as long frames. Keep a
+    // speculative write position and publish it only on a valid EOF.
+    localparam DESCRIPTOR_BITS = 5;
+    localparam DESCRIPTORS = 1 << DESCRIPTOR_BITS;
+    localparam ADDRESS_BITS = 13;
+    localparam [ADDRESS_BITS:0] BYTE_CAPACITY = 1 << ADDRESS_BITS;
+    reg [DESCRIPTOR_BITS:0] head, tail;
+    wire [DESCRIPTOR_BITS-1:0] head_slot = head[DESCRIPTOR_BITS-1:0];
+    wire [DESCRIPTOR_BITS-1:0] tail_slot = tail[DESCRIPTOR_BITS-1:0];
+    wire full = head_slot == tail_slot && head[DESCRIPTOR_BITS] != tail[DESCRIPTOR_BITS];
+    reg [ADDRESS_BITS:0] head_position, tail_position, write_position;
+    reg [DESCRIPTOR_BITS-1:0] classify_slot;
+    reg [DESCRIPTORS-1:0] classified;
+    reg [3:0] pending [0:DESCRIPTORS-1];
+    reg [10:0] last_offset [0:DESCRIPTORS-1];
+    reg [ADDRESS_BITS:0] end_position [0:DESCRIPTORS-1];
     assign head_pending = head != tail && classified[head_slot] ? pending[head_slot] : 4'd0;
     assign head_last = last_offset[head_slot];
 
@@ -230,23 +241,28 @@ module fmc_sgmii_switch_ingress #(
     reg [10:0] offset;
     reg [47:0] dst, src;
     reg [7:0] tpid_high;
-    reg tagged;
+    reg vlan_tagged;
     wire [10:0] byte_offset = rx_sof ? 11'd0 : offset;
+    wire [ADDRESS_BITS:0] byte_position = rx_sof ? tail_position : write_position;
+    wire [ADDRESS_BITS:0] next_byte_position = byte_position + 1'b1;
+    wire byte_room = byte_position != (head_position ^ BYTE_CAPACITY);
     wire receiving = rx_valid && port_up[PORT] && (rx_sof || collecting);
-    wire [10:0] max_bytes = tagged ? 11'd1518 : 11'd1514;
+    wire [10:0] max_bytes = vlan_tagged ? 11'd1518 : 11'd1514;
     wire write_byte = receiving && (rx_sof ? !full : !dropping) &&
-        byte_offset < max_bytes && !rx_error;
+        byte_room && byte_offset < max_bytes && !rx_error;
     wire link_local = dst[47:4] == 44'h0180c200000;
     wire commit = write_byte && rx_last && byte_offset >= 59 && !link_local;
     genvar dest;
     generate
         for (dest = 0; dest < 4; dest = dest + 1) begin : gen_packet_ram
             if (dest != PORT) begin : gen_copy
-                reg [7:0] packets [0:8191];
+                reg [7:0] packets [0:BYTE_CAPACITY-1];
                 reg [7:0] read_data;
+                wire [ADDRESS_BITS-1:0] read_address =
+                    head_position[ADDRESS_BITS-1:0] + read_offset[11*dest +: 11];
                 always @(posedge clk) begin
-                    if (write_byte) packets[{tail_slot, byte_offset}] <= rx_data;
-                    if (mem_read[dest]) read_data <= packets[{head_slot, read_offset[11*dest +: 11]}];
+                    if (write_byte) packets[byte_position[ADDRESS_BITS-1:0]] <= rx_data;
+                    if (mem_read[dest]) read_data <= packets[read_address];
                 end
                 assign mem_data[8*dest +: 8] = read_data;
             end else begin : gen_no_copy
@@ -260,31 +276,35 @@ module fmc_sgmii_switch_ingress #(
         if (!rst_n) begin
             head <= 0;
             tail <= 0;
+            head_position <= 0;
+            tail_position <= 0;
+            write_position <= 0;
             collecting <= 0;
             dropping <= 0;
             offset <= 0;
             dst <= 0;
             src <= 0;
             tpid_high <= 0;
-            tagged <= 0;
+            vlan_tagged <= 0;
             rx_drops <= 0;
             classify_valid <= 0;
             classify_slot <= 0;
             classify_dst <= 0;
             classify_src <= 0;
             classified <= 0;
-            for (slot = 0; slot < 4; slot = slot + 1)
+            for (slot = 0; slot < DESCRIPTORS; slot = slot + 1)
                 pending[slot] <= 0;
         end else begin
             // Flush an unavailable output even from non-head slots. An active
             // MAC stream is still owned until accepted TLAST or actual reset.
-            for (slot = 0; slot < 4; slot = slot + 1) begin
+            for (slot = 0; slot < DESCRIPTORS; slot = slot + 1) begin
                 pending[slot] <= pending[slot] & mac_reset_n &
                     (port_up | (slot == head_slot ? busy_for_head : 4'd0)) &
                     (slot == head_slot ? ~frame_sent : 4'hf);
             end
             if (head != tail && classified[head_slot] && pending[head_slot] == 0) begin
                 head <= head + 1'b1;
+                head_position <= end_position[head_slot];
                 classified[head_slot] <= 0;
             end
             if (classify_done) begin
@@ -299,20 +319,23 @@ module fmc_sgmii_switch_ingress #(
             end else if (receiving) begin
                 collecting <= !rx_last;
                 dropping <= !write_byte;
-                if (rx_sof) tagged <= 0;
+                if (rx_sof) vlan_tagged <= 0;
                 if (write_byte) begin
                     offset <= byte_offset + 1'b1;
+                    write_position <= next_byte_position;
                     if (byte_offset < 6) dst <= {dst[39:0], rx_data};
                     else if (byte_offset < 12) src <= {src[39:0], rx_data};
                     else if (byte_offset == 12) tpid_high <= rx_data;
                     else if (byte_offset == 13)
-                        tagged <= {tpid_high, rx_data} == 16'h8100 || {tpid_high, rx_data} == 16'h88a8;
+                        vlan_tagged <= {tpid_high, rx_data} == 16'h8100 || {tpid_high, rx_data} == 16'h88a8;
                 end
                 if (rx_last && !commit) rx_drops <= rx_drops + 1'b1;
                 if (commit) begin
                     // Even when all four ports finish together, the next legal
                     // frame cannot complete before the classifier serves this one.
                     tail <= tail + 1'b1;
+                    tail_position <= next_byte_position;
+                    end_position[tail_slot] <= next_byte_position;
                     last_offset[tail_slot] <= byte_offset;
                     classify_valid <= 1;
                     classify_slot <= tail_slot;
