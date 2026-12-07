@@ -489,30 +489,54 @@ while the traffic gate is open. Use the UDP endpoint counters for
 throughput because the MAC byte CSRs saturate on a long run. Repeat
 the ping and echo check after disconnecting and reconnecting P0.
 
-### Four-port SGMII development
+### Four-port SGMII on HPC0
 
-The first four-port implementation is the OP080 PHY management bank
-(`rtl/fmc_sgmii_phy_bank.v`). Four DP83867 controllers share one Clause 22
-master with round-robin grants. Each port has its own reset, link poll, and
-loopback state. The single-port and four-PHY benches run in the portable
-Opsero suite.
+The OP080 target has a PCS/PMA and an emacZero UDP endpoint for each
+1 Gb/s full-duplex port. P0 supplies the shared GT and GMII clocks
+from the 125 MHz FMC reference. Board-level reset controls the shared
+logic. Each port resets and starts its own MAC and auto-negotiation as
+its PHY becomes configured. Four DP83867 controllers share one Clause
+22 MDIO master with round-robin grants.
 
-| Port | HPC0 lane | GTHE4 channel | FPGA TX P/N | FPGA RX P/N | PHY address |
-| --- | --- | --- | --- | --- | --- |
-| P0 | DP0 | X0Y14 | R6 / R5 | R2 / R1 | `0x01` |
-| P1 | DP1 | X0Y13 | T4 / T3 | U2 / U1 | `0x03` |
-| P2 | DP2 | X0Y15 | N6 / N5 | P4 / P3 | `0x0c` |
-| P3 | DP3 | X0Y12 | U6 / U5 | V4 / V3 | `0x0f` |
+| Port | HPC0 lane | GTHE4 channel | FPGA TX P/N | FPGA RX P/N | PHY address | MAC address | IPv4 address |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| P0 | DP0 | X0Y14 | R6 / R5 | R2 / R1 | `0x01` | `02:00:00:00:00:01` | `192.168.137.200` |
+| P1 | DP1 | X0Y13 | T4 / T3 | U2 / U1 | `0x03` | `02:00:00:00:00:02` | `192.168.137.201` |
+| P2 | DP2 | X0Y15 | N6 / N5 | P4 / P3 | `0x0c` | `02:00:00:00:00:03` | `192.168.137.202` |
+| P3 | DP3 | X0Y12 | U6 / U5 | V4 / V3 | `0x0f` | `02:00:00:00:00:04` | `192.168.137.203` |
 
 [OP080 pinout and PHY addresses](https://docs.opsero.com/op080/datasheet/detailed-description/) ·
 [Opsero carrier pins](https://github.com/fpgadeveloper/ethernet-fmc-max-ps-gem/blob/main/Vivado/src/constraints/zcu106_hpc0.xdc) ·
 [Opsero GT locations](https://github.com/fpgadeveloper/ethernet-fmc-max-ps-gem/blob/main/Vivado/src/bd/gt_locs.tcl)
 
-Board integration needs four PCS lanes on the shared 125 MHz FMC
-reference, per-port MAC and IPv4 addresses, and independent link reset
-handling. Keep the shared GT clocks running during a per-port mode change.
-Validate a loopback on each port, then one switch link, then simultaneous
-bidirectional traffic on all four ports.
+From the repository root, build or run the portable Opsero tests with
+the following commands.
+
+```bash
+vivado -mode batch -source fpga/zcu106/scripts/build_zcu106_opsero_sgmii_4port.tcl
+python build_and_test.py --opsero-only
+```
+
+The Vivado 2025.2 build on the XCZU7EV routed all four GT channels with
+zero routing and DRC errors. Routed setup, hold, and pulse-width slack
+were +2.361 ns, +0.010 ns, and +0.543 ns.
+
+DIP0 selects cable-free PHY loopback on all four ports. LED bits 0 through
+3 indicate ready lanes P0 through P3, and bits 4 through 7 indicate
+the corresponding lane faults. The four-port image provides read-only
+JTAG PHY and link snapshots and per-lane UDP statistics.
+
+```bash
+python fpga/zcu106/scripts/opsero_sgmii_status.py --fmc-port 0 --expect loop
+python fpga/zcu106/scripts/opsero_sgmii_status.py --fmc-port 0 --expect switch
+python fpga/zcu106/scripts/sfp_perf_test.py --board 192.168.137.200 --tests echo --count 1024
+```
+
+For board bring-up, check the 1024-frame loopback on each port before
+changing DIP0 to switch mode. Then verify one port at a time with its
+own IP address and a switch link. The final hardware test is simultaneous
+bidirectional traffic on all four ports with peer capacity for 4 Gb/s in
+each direction. Record loss, payload rate and SGMII errors per port.
 
 ## Opsero Ethernet FMC (RGMII)
 

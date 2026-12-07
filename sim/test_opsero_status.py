@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import json
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -43,6 +44,48 @@ class TestCounterClearing(unittest.TestCase):
                     else:
                         self.assertEqual(result, 0)
                         self.assertIs(mac.call_args.args[1], True)
+
+
+class TestFourPortProbe(unittest.TestCase):
+    def test_selected_port_is_stable_when_other_ports_change(self):
+        for port in range(4):
+            with self.subTest(port=port):
+                offset = 128 * port
+                selected = ((0x1462 << 112) | (0xc << 8)) << offset
+                other = 1 << (128 * ((port + 1) % 4))
+                eio = Mock(in_w=512, out_w=1)
+                eio.read_inputs.side_effect = [selected, selected | other]
+                args = SimpleNamespace(fmc_port=port)
+                with patch.object(status, "EioController", return_value=eio):
+                    phy = status.read_probe(args, 2, 128, 0x1462, status.PHY_FIELDS)
+
+                self.assertEqual(phy["step"], 0xc)
+                eio.close.assert_called_once()
+
+    def test_rejects_marker_from_single_port_image(self):
+        eio = Mock(in_w=512, out_w=1)
+        eio.read_inputs.return_value = 0x1062 << (112 + 128 * 3)
+        args = SimpleNamespace(fmc_port=3)
+        with (patch.object(status, "EioController", return_value=eio),
+              self.assertRaisesRegex(RuntimeError, "Unexpected USER2 board marker")):
+            status.read_probe(args, 2, 128, 0x1462, status.PHY_FIELDS)
+
+        eio.close.assert_called_once()
+
+    def test_loop_uses_selected_probe_without_mac_session(self):
+        phy = {"configured": 1, "fault": 0, "loop_mode": 1, "power_good": 3}
+        link = {"traffic_ready": 1, "loop_mode": 1, "ce_fault": 0, "loop_done": 1,
+                "loop_failed": 0, "loop_frames": 1024, "address_fault": 0}
+        args = ["status", "--fmc-port", "0", "--expect", "loop"]
+        with (patch.object(sys, "argv", args),
+              patch.object(status, "read_probe", side_effect=[phy, link]) as probe,
+              patch.object(status, "mac_session") as mac,
+              contextlib.redirect_stdout(io.StringIO()) as stdout):
+            self.assertEqual(status.main(), 0)
+
+        self.assertEqual(json.loads(stdout.getvalue())["fmc_port"], 0)
+        self.assertEqual([call.args[3] for call in probe.call_args_list], [0x1462, 0x1463])
+        mac.assert_not_called()
 
 
 if __name__ == "__main__":

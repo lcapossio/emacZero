@@ -34,13 +34,17 @@ RGMII_LINK_FIELDS = (
 
 def read_probe(args, chain, width, marker, fields, mask=-1):
     eio = EioController(transport(args), chain=chain)
+    port = args.fmc_port
     try:
         eio.connect()
-        if (eio.in_w, eio.out_w) != (width, 1):
+        expected_width = width if port is None else width * 4
+        if (eio.in_w, eio.out_w) != (expected_width, 1):
             raise WrongBuild(f"Unexpected USER{chain} probe width")
         previous = None
         for _ in range(12):
             raw = eio.read_inputs()
+            if port is not None:
+                raw = (raw >> (width * port)) & ((1 << width) - 1)
             if raw >> (width - 16) != marker:
                 raise WrongBuild(f"Unexpected USER{chain} board marker")
             stable = raw & mask
@@ -55,7 +59,8 @@ def read_probe(args, chain, width, marker, fields, mask=-1):
 def expected_link_ready(phy, link, sgmii, mode):
     ready = phy["configured"] and not phy["fault"] and link["traffic_ready"]
     if sgmii:
-        ready = ready and phy["power_good"] == 3 and not link["ce_fault"]
+        ready = (ready and phy["power_good"] == 3 and
+                 not link["ce_fault"] and not link.get("address_fault", 0))
     else:
         ready = ready and phy["rx_delay_ready"] and link["rx_clock_seen"]
     if mode == "loop":
@@ -71,12 +76,19 @@ def main():
     parser.add_argument("--port", type=int, default=3121)
     parser.add_argument("--tap", default="xczu7.tap")
     parser.add_argument("--interface", choices=("sgmii", "rgmii"), default="sgmii")
+    parser.add_argument("--fmc-port", type=int, choices=range(4),
+                        help="select a lane in the four-port SGMII image")
     parser.add_argument("--phy-only", action="store_true", help="read USER2 without touching the MAC")
     parser.add_argument("--mac", action="store_true", help="include the emacZero counters")
     parser.add_argument("--clear-mac", action="store_true", help="clear MAC counters before reading them")
     parser.add_argument("--expect", choices=("loop", "switch"), help="fail unless the specified mode is ready")
     args = parser.parse_args()
 
+    four_port = args.fmc_port is not None
+    if four_port and args.interface != "sgmii":
+        parser.error("--fmc-port requires the four-port SGMII image")
+    if four_port and (args.mac or args.clear_mac):
+        parser.error("Use the lane's UDP statistics for the four-port image")
     if args.phy_only and (args.mac or args.clear_mac or args.expect):
         parser.error("--phy-only cannot be combined with a MAC request or --expect")
     if args.expect == "loop" and args.clear_mac:
@@ -88,17 +100,24 @@ def main():
         # an idle link. Require the rest of the status to agree twice.
         sgmii = args.interface == "sgmii"
         phy_mask = ~((0xffff << 96) | ((0xf if sgmii else 0x1f) << 8))
-        phy = retry(read_probe, args, 2, 128, 0x1062 if sgmii else 0x1052,
+        phy_marker = 0x1462 if four_port else (0x1062 if sgmii else 0x1052)
+        phy = retry(read_probe, args, 2, 128, phy_marker,
                     PHY_FIELDS if sgmii else RGMII_PHY_FIELDS, phy_mask)
         status = {"phy": phy}
+        if four_port:
+            status["fmc_port"] = args.fmc_port
         if not args.phy_only:
             # RUDI fields can change every clock even when the link is idle.
-            link = retry(read_probe, args, 3, 160, 0x1063 if sgmii else 0x1053,
-                         LINK_FIELDS if sgmii else RGMII_LINK_FIELDS, ~0x007c if sgmii else -1)
+            link_marker = 0x1463 if four_port else (0x1063 if sgmii else 0x1053)
+            link_fields = LINK_FIELDS if sgmii else RGMII_LINK_FIELDS
+            if four_port:
+                link_fields += (("address_fault", 120, 1),)
+            link = retry(read_probe, args, 3, 160, link_marker, link_fields,
+                         ~0x007c if sgmii else -1)
             status["link"] = link
             if args.expect:
                 ready = expected_link_ready(phy, link, sgmii, args.expect)
-            wants_mac = args.mac or args.clear_mac or args.expect == "loop"
+            wants_mac = not four_port and (args.mac or args.clear_mac or args.expect == "loop")
             if wants_mac and (not args.clear_mac or ready):
                 if not link["gmii_reset_n"]:
                     raise RuntimeError("The MAC domain is held in reset. Use --phy-only.")
@@ -108,7 +127,7 @@ def main():
         return 1
 
     print(json.dumps(status, indent=2))
-    if args.expect == "loop":
+    if args.expect == "loop" and not four_port:
         ready = ready and not status["mac"]["rx_bad_frames"]
     if not ready:
         print(f"Expected {args.expect} mode has not passed", file=sys.stderr)
