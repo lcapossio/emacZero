@@ -603,12 +603,21 @@ OPSERO_DATAPATH_SRCS = [
     "fpga/zcu106/rtl/zcu106_eth_demo.v",
 ]
 OPSERO_DATAPATH_ARGS = "-f rtl/eth_mac_sys.f -f rtl/eth_mac_sys_l3.f"
+OPSERO_SGMII_PHY_SRCS = ["rtl/mdio_master.v", "fpga/zcu106/rtl/fmc_sgmii_phy.v",
+                        "sim/tb/fmc_sgmii_phy_model.v"]
 OPSERO_TESTS = [
     {
         "name": "OPSERO-SGMII-PHY",
-        "srcs": ["rtl/mdio_master.v", "fpga/zcu106/rtl/fmc_sgmii_phy.v",
-                 "sim/tb/tb_fmc_sgmii_phy.v"],
+        "srcs": OPSERO_SGMII_PHY_SRCS + ["sim/tb/tb_fmc_sgmii_phy.v"],
         "out": "sim/tb_fmc_sgmii_phy.vvp",
+        "iverilog_args": "-s tb_fmc_sgmii_phy",
+    },
+    {
+        "name": "OPSERO-SGMII-PHY-BANK",
+        "srcs": OPSERO_SGMII_PHY_SRCS + ["fpga/zcu106/rtl/fmc_sgmii_phy_bank.v",
+                                       "sim/tb/tb_fmc_sgmii_phy_bank.v"],
+        "out": "sim/tb_fmc_sgmii_phy_bank.vvp",
+        "iverilog_args": "-s tb_fmc_sgmii_phy_bank",
     },
     {
         "name": "OPSERO-RGMII-PHY",

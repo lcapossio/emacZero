@@ -489,6 +489,31 @@ while the traffic gate is open. Use the UDP endpoint counters for
 throughput because the MAC byte CSRs saturate on a long run. Repeat
 the ping and echo check after disconnecting and reconnecting P0.
 
+### Four-port SGMII development
+
+The first four-port implementation is the OP080 PHY management bank
+(`rtl/fmc_sgmii_phy_bank.v`). Four DP83867 controllers share one Clause 22
+master with round-robin grants. Each port has its own reset, link poll, and
+loopback state. The single-port and four-PHY benches run in the portable
+Opsero suite.
+
+| Port | HPC0 lane | GTHE4 channel | FPGA TX P/N | FPGA RX P/N | PHY address |
+| --- | --- | --- | --- | --- | --- |
+| P0 | DP0 | X0Y14 | R6 / R5 | R2 / R1 | `0x01` |
+| P1 | DP1 | X0Y13 | T4 / T3 | U2 / U1 | `0x03` |
+| P2 | DP2 | X0Y15 | N6 / N5 | P4 / P3 | `0x0c` |
+| P3 | DP3 | X0Y12 | U6 / U5 | V4 / V3 | `0x0f` |
+
+[OP080 pinout and PHY addresses](https://docs.opsero.com/op080/datasheet/detailed-description/) ·
+[Opsero carrier pins](https://github.com/fpgadeveloper/ethernet-fmc-max-ps-gem/blob/main/Vivado/src/constraints/zcu106_hpc0.xdc) ·
+[Opsero GT locations](https://github.com/fpgadeveloper/ethernet-fmc-max-ps-gem/blob/main/Vivado/src/bd/gt_locs.tcl)
+
+Board integration needs four PCS lanes on the shared 125 MHz FMC
+reference, per-port MAC and IPv4 addresses, and independent link reset
+handling. Keep the shared GT clocks running during a per-port mode change.
+Validate a loopback on each port, then one switch link, then simultaneous
+bidirectional traffic on all four ports.
+
 ## Opsero Ethernet FMC (RGMII)
 
 This target implements port 0 of the **OP031-1V8** or **OP041-1V8** on HPC0

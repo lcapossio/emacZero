@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Leonardo Capossio - bard0 design
 //
-// DP83867 on Opsero OP080 port 0. The free-running clock allows PHY setup
+// Single-port DP83867 wrapper and reusable PHY controller for the OP080.
+// The free-running clock allows PHY setup
 // even when the PCS user clock has stopped. The PHY is reset on each mode
 // change so no loopback or negotiation state can leak into the next run.
 
@@ -9,7 +10,60 @@ module fmc_sgmii_phy #(
     parameter [31:0] CLK_HZ = 50_000_000,
     parameter [31:0] RESET_CYCLES = CLK_HZ / 100,
     parameter [31:0] POLL_CYCLES = CLK_HZ / 100,
-    parameter [31:0] MDIO_TIMEOUT_CYCLES = CLK_HZ / 1000
+    parameter [31:0] MDIO_TIMEOUT_CYCLES = CLK_HZ / 1000,
+    parameter [4:0] PHY_ADDR = 5'd1
+) (
+    input  wire        clk,
+    input  wire        rst_n,
+    input  wire        power_good,
+    input  wire        loop_request,
+    output wire        loop_mode,
+    output wire        phy_reset_n,
+    output wire        configured,
+    output wire        copper_ready,
+    output wire        fault,
+    output wire        mdc,
+    input  wire        mdio_i,
+    output wire        mdio_o,
+    output wire        mdio_oe,
+    output wire [15:0] phy_id1,
+    output wire [15:0] phy_id2,
+    output wire [15:0] phy_status,
+    output wire [15:0] basic_status,
+    output wire [15:0] last_read,
+    output wire [3:0]  step
+);
+    wire cmd_valid, cmd_write, cmd_done;
+    wire [4:0] cmd_reg;
+    wire [15:0] cmd_wdata, cmd_rdata;
+
+    fmc_sgmii_phy_control #(
+        .RESET_CYCLES(RESET_CYCLES), .POLL_CYCLES(POLL_CYCLES),
+        .MDIO_TIMEOUT_CYCLES(MDIO_TIMEOUT_CYCLES)
+    ) u_control (
+        .clk(clk), .rst_n(rst_n), .power_good(power_good), .loop_request(loop_request),
+        .loop_mode(loop_mode), .phy_reset_n(phy_reset_n), .configured(configured),
+        .copper_ready(copper_ready), .fault(fault), .phy_id1(phy_id1), .phy_id2(phy_id2),
+        .phy_status(phy_status), .basic_status(basic_status), .last_read(last_read), .step(step),
+        .cmd_valid(cmd_valid), .cmd_ready(1'b1), .cmd_write(cmd_write), .cmd_reg(cmd_reg),
+        .cmd_wdata(cmd_wdata), .cmd_rdata(cmd_rdata), .cmd_done(cmd_done)
+    );
+
+    mdio_master #(.CLK_FREQ_HZ(CLK_HZ)) u_mdio (
+        .clk(clk), .rst_n(phy_reset_n),
+        .mdc(mdc), .mdio_i(mdio_i), .mdio_o(mdio_o), .mdio_oe(mdio_oe),
+        .cmd_valid(cmd_valid), .cmd_write(cmd_write), .cmd_phy(PHY_ADDR),
+        .cmd_reg(cmd_reg), .cmd_wdata(cmd_wdata), .cmd_c45_en(1'b0), .cmd_c45_op(2'b00),
+        .cmd_rdata(cmd_rdata), .cmd_done(cmd_done), .dbg_rd_low_cnt(), .dbg_rd_raw()
+    );
+endmodule
+
+// The caller supplies the Clause 22 transport. It accepts a command on
+// valid && ready, then pulses done once with the read data.
+module fmc_sgmii_phy_control #(
+    parameter [31:0] RESET_CYCLES = 500_000,
+    parameter [31:0] POLL_CYCLES = 500_000,
+    parameter [31:0] MDIO_TIMEOUT_CYCLES = 50_000
 ) (
     input  wire        clk,
     input  wire        rst_n,
@@ -20,16 +74,19 @@ module fmc_sgmii_phy #(
     output reg         configured,
     output reg         copper_ready,
     output wire        fault,
-    output wire        mdc,
-    input  wire        mdio_i,
-    output wire        mdio_o,
-    output wire        mdio_oe,
     output reg  [15:0] phy_id1,
     output reg  [15:0] phy_id2,
     output reg  [15:0] phy_status,
     output reg  [15:0] basic_status,
     output reg  [15:0] last_read,
-    output reg  [3:0]  step
+    output reg  [3:0]  step,
+    output wire        cmd_valid,
+    input  wire        cmd_ready,
+    output reg         cmd_write,
+    output reg  [4:0]  cmd_reg,
+    output reg  [15:0] cmd_wdata,
+    input  wire [15:0] cmd_rdata,
+    input  wire        cmd_done
 );
     localparam [3:0] HOLD_RESET = 0, SETTLE = 1, PREPARE = 2,
         ISSUE = 3, BUSY = 4, POLL_WAIT = 5, FAULT = 6;
@@ -112,11 +169,6 @@ module fmc_sgmii_phy #(
 
     wire extended = |address[15:5];
     wire [15:0] verify_mask = (step == BASIC_CONTROL) ? (mask & 16'hfdff) : mask;
-    reg [4:0] cmd_reg;
-    reg [15:0] cmd_wdata;
-    reg cmd_write;
-    wire [15:0] cmd_rdata;
-    wire cmd_done;
 
     always @* begin
         cmd_reg = extended ? 5'h0e : address[4:0];
@@ -131,14 +183,7 @@ module fmc_sgmii_phy #(
         endcase
     end
 
-    mdio_master #(.CLK_FREQ_HZ(CLK_HZ)) u_mdio (
-        .clk(clk), .rst_n(phy_reset_n),
-        .mdc(mdc), .mdio_i(mdio_i), .mdio_o(mdio_o), .mdio_oe(mdio_oe),
-        .cmd_valid(state == ISSUE), .cmd_write(cmd_write), .cmd_phy(5'd1),
-        .cmd_reg(cmd_reg), .cmd_wdata(cmd_wdata), .cmd_c45_en(1'b0), .cmd_c45_op(2'b00),
-        .cmd_rdata(cmd_rdata), .cmd_done(cmd_done), .dbg_rd_low_cnt(), .dbg_rd_raw()
-    );
-
+    assign cmd_valid = (state == ISSUE) && power_good && (loop_request == loop_mode);
     assign fault = state == FAULT;
     wire invalid_read = (cmd_rdata == 16'hffff);
     wire link_resolved = (cmd_rdata[15:13] == 3'b101) && (cmd_rdata[11:10] == 2'b11);
@@ -190,7 +235,7 @@ module fmc_sgmii_phy #(
                     phase <= extended ? MMD_ADDRESS_MODE : READ;
                     state <= ISSUE;
                 end
-                ISSUE: begin
+                ISSUE: if (cmd_ready) begin
                     cycles <= 0;
                     state <= BUSY;
                 end
