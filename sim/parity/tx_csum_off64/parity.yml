@@ -10,7 +10,8 @@
 # 74-bit word buffer and the 63-bit metadata RAM into flops, out of SAT reach
 # at those depths. The smaller buffers still cut frames and fill the
 # metadata FIFO. The sets that leave META_ADDR_WIDTH out check the default
-# expression (VHDL: -1 = derive), including the one-entry metadata FIFO.
+# expression (VHDL: -1 = derive). prove_single_entry.py covers the one-entry
+# metadata FIFO with the scalar/array-entry state names aligned.
 # The checksum engine inside keeps its production widths (15-bit end positions).
 # L4 runs at the production sizes.
 version: 1
@@ -40,7 +41,6 @@ formal:
   modules:
     - name: tx_csum_off64
       param_sets:
-        - {BUF_ADDR_WIDTH: 3}
         - {BUF_ADDR_WIDTH: 4, META_ADDR_WIDTH: 1}
         - {BUF_ADDR_WIDTH: 4, META_ADDR_WIDTH: 2}
         - {BUF_ADDR_WIDTH: 4}
