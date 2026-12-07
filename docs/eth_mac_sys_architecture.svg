@@ -1,89 +1,75 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="1950" height="778" viewBox="0 0 1950 778" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" style="background:#000000">
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="446" viewBox="0 0 1160 446" role="img" aria-labelledby="title desc">
+  <title id="title">10/100/1000 Mb/s MAC</title>
+  <desc id="desc">An 8-bit AXI4-Stream application connects to eth_mac_sys. TX checksum and PAUSE logic feed a selectable PHY frontend. The frontend crosses the transmit and receive clock domains for MII, GMII or RGMII. RX FCS checking, filtering and buffering run on the system clock. AXI4-Lite connects to the control and statistics registers, including the MDIO master.</desc>
   <defs>
-    <marker id="ah-solid" markerWidth="9" markerHeight="9" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3 z" fill="#e2e8f0"/></marker>
-    <marker id="ah-thin" markerWidth="9" markerHeight="9" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3 z" fill="#9ca3af"/></marker>
-    <marker id="ah-stream" markerWidth="9" markerHeight="9" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3 z" fill="#d9f99d"/></marker>
-    <marker id="ah-axil" markerWidth="9" markerHeight="9" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3 z" fill="#93c5fd"/></marker>
-    <marker id="ah-tilelink" markerWidth="9" markerHeight="9" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3 z" fill="#5eead4"/></marker>
-    <marker id="ah-cdc" markerWidth="9" markerHeight="9" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3 z" fill="#d8b4fe"/></marker>
-    <marker id="ah-open" markerWidth="9" markerHeight="9" refX="8" refY="3" orient="auto"><path d="M0.5,0.5 L0.5,5.5 L8,3 z" fill="#000000" stroke="#e2e8f0" stroke-width="1"/></marker>
-    <linearGradient id="grad-phy_if" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="50%" stop-color="#E3F2FD"/><stop offset="50%" stop-color="#E8F5E9"/></linearGradient>
+    <marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0 0 L9 4.5 L0 9 Z" fill="#adc2db"/>
+    </marker>
   </defs>
-  <rect width="1950" height="778" fill="#000000" id="_canvas_bg"/>
-  <text x="839.0" y="24" text-anchor="middle" font-size="21" font-weight="600" fill="#e2e8f0" letter-spacing="0.2">eth_mac_sys Architecture</text>
-  <rect id="axis_tx" x="44" y="74" width="255" height="120" fill="#374151" stroke="#9ca3af" stroke-width="1.4" rx="8"/>
-  <text x="172" y="132" text-anchor="middle" font-size="18" font-weight="600" fill="#e2e8f0">AXI-Stream TX</text>
-  <text x="172" y="148" text-anchor="middle" font-size="15" font-style="italic" fill="#e2e8f0" opacity="0.85">s_axis_*</text>
-  <rect id="tx_path" x="489" y="74" width="255" height="120" fill="#E3F2FD" stroke="#1565C0" stroke-width="1.4" rx="8"/>
-  <text x="616" y="132" text-anchor="middle" font-size="18" font-weight="600" fill="#1f2937">TX path</text>
-  <text x="616" y="148" text-anchor="middle" font-size="15" font-style="italic" fill="#1f2937" opacity="0.85">tx_csum_off + PAUSE + eth_mac_tx (RGMII)</text>
-  <rect id="phy_if" x="934" y="74" width="255" height="120" fill="url(#grad-phy_if)" stroke="#4b5563" stroke-width="1.4" rx="8"/>
-  <text x="1062" y="124" text-anchor="middle" font-size="14" font-weight="600" fill="#1f2937">PHY interface</text>
-  <text x="1062" y="139" text-anchor="middle" font-size="14" font-weight="500" fill="#1f2937">MII: mii_tx_saf + mii_if</text>
-  <text x="1062" y="154" text-anchor="middle" font-size="14" font-weight="500" fill="#1f2937">RGMII: gmii_cdc + rgmii_if</text>
-  <rect id="phy" x="1379" y="74" width="255" height="120" fill="#374151" stroke="#9ca3af" stroke-width="1.4" rx="8"/>
-  <text x="1506" y="132" text-anchor="middle" font-size="18" font-weight="600" fill="#e2e8f0">Ethernet PHY</text>
-  <text x="1506" y="148" text-anchor="middle" font-size="15" font-style="italic" fill="#e2e8f0" opacity="0.85">MII / RGMII pins</text>
-  <rect id="axi_lite" x="44" y="344" width="255" height="120" fill="#374151" stroke="#9ca3af" stroke-width="1.4" rx="8"/>
-  <text x="172" y="402" text-anchor="middle" font-size="18" font-weight="600" fill="#e2e8f0">AXI4-Lite Host</text>
-  <text x="172" y="418" text-anchor="middle" font-size="15" font-style="italic" fill="#e2e8f0" opacity="0.85">s_axi_*</text>
-  <rect id="csr_stats" x="489" y="344" width="255" height="120" fill="#E3F2FD" stroke="#1565C0" stroke-width="1.4" rx="8"/>
-  <text x="616" y="402" text-anchor="middle" font-size="18" font-weight="600" fill="#1f2937">CSR + stats</text>
-  <text x="616" y="418" text-anchor="middle" font-size="15" font-style="italic" fill="#1f2937" opacity="0.85">axilite_regs + eth_stats</text>
-  <rect id="mdio" x="934" y="344" width="255" height="120" fill="#E3F2FD" stroke="#1565C0" stroke-width="1.4" rx="8"/>
-  <text x="1062" y="402" text-anchor="middle" font-size="18" font-weight="600" fill="#1f2937">mdio_master</text>
-  <text x="1062" y="418" text-anchor="middle" font-size="15" font-style="italic" fill="#1f2937" opacity="0.85">AXI-Lite commanded PHY management</text>
-  <rect id="axis_rx" x="44" y="614" width="255" height="120" fill="#374151" stroke="#9ca3af" stroke-width="1.4" rx="8"/>
-  <text x="172" y="672" text-anchor="middle" font-size="18" font-weight="600" fill="#e2e8f0">AXI-Stream RX</text>
-  <text x="172" y="688" text-anchor="middle" font-size="15" font-style="italic" fill="#e2e8f0" opacity="0.85">m_axis_*</text>
-  <rect id="rx_path" x="489" y="614" width="255" height="120" fill="#E3F2FD" stroke="#1565C0" stroke-width="1.4" rx="8"/>
-  <text x="616" y="672" text-anchor="middle" font-size="18" font-weight="600" fill="#1f2937">RX path</text>
-  <text x="616" y="688" text-anchor="middle" font-size="15" font-style="italic" fill="#1f2937" opacity="0.85">eth_mac_rx + filtering</text>
-  <mask id="edge-label-clearance" maskUnits="userSpaceOnUse">
-    <rect width="1950" height="778" fill="#ffffff"/>
-    <rect x="311.5" y="109.0" width="70.0" height="19.0" fill="#000000"/>
-    <rect x="842.5" y="140.0" width="37.0" height="19.0" fill="#000000"/>
-    <rect x="1224.9" y="140.0" width="78.2" height="19.0" fill="#000000"/>
-    <rect x="790.0" y="410.5" width="37.0" height="19.0" fill="#000000"/>
-    <rect x="406.5" y="649.0" width="70.0" height="19.0" fill="#000000"/>
-    <rect x="307.4" y="379.0" width="78.2" height="19.0" fill="#000000"/>
-    <rect x="784.0" y="379.0" width="70.0" height="19.0" fill="#000000"/>
-    <rect x="1235.0" y="249.5" width="70.0" height="19.0" fill="#000000"/>
-    <rect x="622.5" y="297.0" width="53.5" height="19.0" fill="#000000"/>
-    <rect x="622.5" y="492.0" width="111.2" height="19.0" fill="#000000"/>
-  </mask>
-  <path id="edge_axis_tx_to_tx_path" d="M 299.0,134.0 L 394.0,134.0 L 489.0,134.0" stroke="#d9f99d" stroke-width="2.2" fill="none" marker-end="url(#ah-stream)" mask="url(#edge-label-clearance)"/>
-  <path id="edge_tx_path_to_phy_if" d="M 744.0,134.0 L 894.0,134.0 L 894.0,154.0 L 934.0,154.0" stroke="#9ca3af" stroke-width="1.4" fill="none" marker-end="url(#ah-thin)" mask="url(#edge-label-clearance)"/>
-  <path id="edge_phy_if_to_phy" d="M 1189.0,134.0 L 1339.0,134.0 L 1339.0,154.0 L 1379.0,154.0" stroke="#9ca3af" stroke-width="1.4" fill="none" marker-end="url(#ah-thin)" mask="url(#edge-label-clearance)"/>
-  <path id="edge_phy_if_to_rx_path" d="M 934.0,114.0 L 784.0,114.0 L 784.0,674.0 L 744.0,674.0" stroke="#9ca3af" stroke-width="1.4" fill="none" marker-end="url(#ah-thin)" mask="url(#edge-label-clearance)"/>
-  <path id="edge_rx_path_to_axis_rx" d="M 489.0,674.0 L 394.0,674.0 L 299.0,674.0" stroke="#d9f99d" stroke-width="2.2" fill="none" marker-end="url(#ah-stream)" mask="url(#edge-label-clearance)"/>
-  <path id="edge_axi_lite_to_csr_stats" d="M 299.0,404.0 L 394.0,404.0 L 489.0,404.0" stroke="#93c5fd" stroke-width="2.5" fill="none" marker-end="url(#ah-axil)" mask="url(#edge-label-clearance)"/>
-  <path id="edge_csr_stats_to_mdio" d="M 744.0,404.0 L 894.0,404.0 L 934.0,404.0" stroke="#9ca3af" stroke-width="1.4" fill="none" marker-end="url(#ah-thin)" mask="url(#edge-label-clearance)"/>
-  <path id="edge_mdio_to_phy" d="M 1189.0,404.0 L 1229.0,404.0 L 1229.0,114.0 L 1379.0,114.0" stroke="#9ca3af" stroke-width="1.4" fill="none" marker-end="url(#ah-thin)" mask="url(#edge-label-clearance)"/>
-  <path id="edge_csr_stats_to_tx_path" d="M 616.5,344.0 L 616.5,269.0 L 616.5,194.0" stroke="#9ca3af" stroke-width="1.4" fill="none" marker-end="url(#ah-thin)" mask="url(#edge-label-clearance)"/>
-  <path id="edge_csr_stats_to_rx_path" d="M 616.5,464.0 L 616.5,539.0 L 616.5,614.0" stroke="#9ca3af" stroke-width="1.4" fill="none" marker-end="url(#ah-thin)" mask="url(#edge-label-clearance)"/>
-  <text x="346.5" y="123.8" text-anchor="middle" font-size="15" fill="#e2e8f0">AXI-S 8b</text>
-  <text x="861.0" y="154.8" text-anchor="middle" font-size="15" fill="#e2e8f0">GMII</text>
-  <text x="1264.0" y="154.8" text-anchor="middle" font-size="15" fill="#e2e8f0">MII/RGMII</text>
-  <text x="808.5" y="425.2" text-anchor="middle" font-size="15" fill="#e2e8f0">GMII</text>
-  <text x="441.5" y="663.8" text-anchor="middle" font-size="15" fill="#e2e8f0">AXI-S 8b</text>
-  <text x="346.5" y="393.8" text-anchor="middle" font-size="15" fill="#e2e8f0">AXI-L 32b</text>
-  <text x="819.0" y="393.8" text-anchor="middle" font-size="15" fill="#e2e8f0">MDIO cmd</text>
-  <text x="1270.0" y="264.2" text-anchor="middle" font-size="15" fill="#e2e8f0">MDC/MDIO</text>
-  <text x="649.2" y="311.8" text-anchor="middle" font-size="15" fill="#e2e8f0">TX cfg</text>
-  <text x="678.1" y="506.8" text-anchor="middle" font-size="15" fill="#e2e8f0">RX cfg/filter</text>
-  <rect id="legend_card" x="1694" y="46" width="240" height="190" fill="#0f172a" stroke="#475569" stroke-width="1" rx="6"/>
-  <text x="1814" y="74" text-anchor="middle" font-size="13" font-weight="700" fill="#e2e8f0" letter-spacing="0.4">Clock domains</text>
-  <rect x="1708" y="86" width="22" height="14" fill="#E3F2FD" stroke="#1565C0" stroke-width="1.2" rx="2"/>
-  <text x="1740" y="98" font-size="13" fill="#e2e8f0">sys</text>
-  <rect x="1708" y="108" width="22" height="14" fill="#E8F5E9" stroke="#2E7D32" stroke-width="1.2" rx="2"/>
-  <text x="1740" y="120" font-size="13" fill="#e2e8f0">media</text>
-  <text x="1814" y="148" text-anchor="middle" font-size="13" font-weight="700" fill="#e2e8f0" letter-spacing="0.4">Connection styles</text>
-  <path id="legend-arrow-axi-stream" d="M 1708,167.0 L 1750,167.0" stroke="#d9f99d" stroke-width="2.2" fill="none" marker-end="url(#ah-stream)"/>
-  <text x="1760" y="172" font-size="13" fill="#e2e8f0">AXI-Stream</text>
-  <path id="legend-arrow-generic" d="M 1708,189.0 L 1750,189.0" stroke="#9ca3af" stroke-width="1.4" fill="none" marker-end="url(#ah-thin)"/>
-  <text x="1760" y="194" font-size="13" fill="#e2e8f0">Generic / discrete</text>
-  <path id="legend-arrow-axi-lite" d="M 1708,211.0 L 1750,211.0" stroke="#93c5fd" stroke-width="2.5" fill="none" marker-end="url(#ah-axil)"/>
-  <text x="1760" y="216" font-size="13" fill="#e2e8f0">AXI4-Lite control</text>
+  <style>
+    text { font-family: system-ui, "Segoe UI", sans-serif; fill: #eef5ff; }
+    .heading { font-size: 25px; font-weight: 730; }
+    .subtitle { font-size: 15px; fill: #adc2db; }
+    .group { font-size: 15px; font-weight: 680; }
+    .label { font-size: 16px; font-weight: 650; }
+    .module { font-family: Consolas, "Liberation Mono", monospace; font-size: 16px; font-weight: 650; }
+    .sub { font-size: 14px; fill: #b8c9df; }
+    .interface { font-size: 14px; font-weight: 650; fill: #d1def0; }
+    .canvas { fill: #0d1420; stroke: #40516b; }
+    .outline { fill: none; stroke: #526683; stroke-width: 1.25; }
+    .app-region { fill: #121f34; stroke: #354f75; }
+    .media-region { fill: #112923; stroke: #315d50; }
+    .rx-region { fill: #211b32; stroke: #584776; }
+    .block { stroke-width: 1.3; }
+    .app { fill: #192d49; stroke: #6f96ca; }
+    .media { fill: #183b31; stroke: #61a68e; }
+    .receive { fill: #33264d; stroke: #9a80c7; }
+    .neutral { fill: #212d41; stroke: #758ba9; }
+    .flow, .control { fill: none; stroke: #adc2db; stroke-width: 1.6; stroke-linejoin: round; }
+    .control { stroke-dasharray: 5 4; }
+  </style>
+
+  <rect class="canvas" x="0.5" y="0.5" width="1159" height="445" rx="18"/>
+  <text x="28" y="42" class="heading">10/100/1000 Mb/s MAC</text>
+  <text x="29" y="68" class="subtitle">One PHY interface is selected at synthesis.</text>
+  <rect class="outline" x="194" y="92" width="768" height="306" rx="11"/>
+  <text x="208" y="114" class="group">eth_mac_sys</text>
+  <rect class="app-region" x="210" y="130" width="388" height="252" rx="11"/>
+  <text x="224" y="152" class="group">System clock · clk</text>
+  <rect class="media-region" x="626" y="130" width="320" height="252" rx="11"/>
+  <text x="640" y="152" class="group">System and PHY clocks</text>
+  <rect class="block app" x="29" y="176" width="135" height="54" rx="11"/>
+  <text x="96.5" y="200" class="label" text-anchor="middle">AXI4-Stream</text>
+  <text x="96.5" y="220" class="sub" text-anchor="middle">8-bit TX</text>
+  <rect class="block app" x="29" y="266" width="135" height="54" rx="11"/>
+  <text x="96.5" y="290" class="label" text-anchor="middle">AXI4-Stream</text>
+  <text x="96.5" y="310" class="sub" text-anchor="middle">8-bit RX</text>
+  <rect class="block neutral" x="29" y="334" width="135" height="39" rx="11"/>
+  <text x="96.5" y="358.5" class="label" text-anchor="middle">AXI4-Lite</text>
+  <rect class="block app" x="226" y="176" width="347" height="54" rx="11"/>
+  <text x="399.5" y="208" class="label" text-anchor="middle">TX checksum and PAUSE</text>
+  <rect class="block app" x="226" y="266" width="347" height="54" rx="11"/>
+  <text x="399.5" y="290" class="label" text-anchor="middle">RX frame handling</text>
+  <text x="399.5" y="310" class="sub" text-anchor="middle">FCS, filtering, checksum, buffering</text>
+  <rect class="block app" x="226" y="334" width="347" height="39" rx="11"/>
+  <text x="399.5" y="358.5" class="label" text-anchor="middle">Control, counters, IRQs and MDIO</text>
+  <rect class="block media" x="643" y="176" width="286" height="144" rx="11"/>
+  <text x="786" y="229" class="label" text-anchor="middle">TX framing and PHY CDC</text>
+  <text x="786" y="249" class="sub" text-anchor="middle">MII · 10/100 Mb/s</text>
+  <text x="786" y="266" class="sub" text-anchor="middle">GMII · 1 Gb/s</text>
+  <text x="786" y="283" class="sub" text-anchor="middle">RGMII · 10/100/1000 Mb/s</text>
+  <rect class="block neutral" x="990" y="176" width="142" height="144" rx="11"/>
+  <text x="1061" y="245" class="label" text-anchor="middle">PHY or PCS</text>
+  <text x="1061" y="265" class="sub" text-anchor="middle">Selected interface</text>
+  <path class="flow" d="M164 203 H226" marker-end="url(#arrow)"/>
+  <path class="flow" d="M573 203 H643" marker-end="url(#arrow)"/>
+  <path class="flow" d="M929 203 H990" marker-end="url(#arrow)"/>
+  <path class="flow" d="M990 293 H929" marker-end="url(#arrow)"/>
+  <path class="flow" d="M643 293 H573" marker-end="url(#arrow)"/>
+  <path class="flow" d="M226 293 H164" marker-end="url(#arrow)"/>
+  <path class="control" d="M164 353.5 H226" marker-end="url(#arrow)"/>
+  <path class="control" d="M573 353.5 H1061 V320"/>
+  <text x="972" y="346" class="interface" text-anchor="middle">MDIO</text>
+  <text x="29" y="423" class="sub">The MII frontend uses separate TX and RX FIFOs. GMII and RGMII share the GMII CDC logic.</text>
 </svg>

@@ -7,16 +7,19 @@ parity ladder, whose main evidence is a formal sequential-equivalence proof
 (Yosys `equiv_induct`).
 
 Status: all 20 modules of `rtl/eth_mac_sys.f` are ported, on `feat/vhdl-port`.
-Every proof is against the Verilog of v0.2.0 (23d39e8). So are the `rtl/net/`
+The 1G core proofs use the Verilog of v0.2.0 (23d39e8). The `rtl/net/`
 L3 add-ons except `net_rx`, and the board modules of the Arty A7 and ZCU106
-designs except `arty_tx_arbiter`, `arty_a7_top` and `zcu106_eth_demo` (see
-[L3 and board modules](#l3-and-board-modules)).
+designs except `arty_tx_arbiter`, `arty_a7_top` and `zcu106_eth_demo` are
+also ported (see [L3 and board modules](#l3-and-board-modules)). The
+10G MAC system and 10GBASE-R PCS have a complete VHDL port (see
+[10G modules](#10g-modules)). The ZCU106 10G board logic uses Verilog.
 
 ## Status
 
-Every module passes L0 (interface), L1 (lint) and L2 (formal equivalence)
-with `--strict`, and L4 (synthesised cell count within the listed tolerance)
-wherever it is enabled. Parameters not listed are the Verilog defaults.
+The 1G core modules in this table pass L0 (interface), L1 (lint) and L2
+(formal equivalence) with `--strict`. They pass L4 (synthesised cell count
+within the listed tolerance) wherever it is enabled. Omitted parameters
+use the Verilog defaults.
 
 | Module | Proven configs (L2) | L4 tol. |
 | --- | --- | --- |
@@ -58,6 +61,59 @@ one-hot decode, roughly doubling the `$eq` cells. Flop counts match.
 `sim/parity/harness_*` hold proofs for the simulation side: the wiring
 harnesses of the cocotb suites (`sim/cocotb/hdl/`) and the VHDL twins of the
 XPM simulation models, each against its Verilog original.
+
+## 10G modules
+
+`rtl/eth_mac_sys_10g_vhdl.f` lists them in analysis order (tops
+`eth_mac_sys_10g` and `pcs10gbr`; no target package needed). The 10G
+manifests use the 10G Verilog in this tree and run with `--strict`.
+
+| Module | L2 status and configurations | L4 tol. |
+| --- | --- | --- |
+| `crc32_d64` | default | 10% |
+| `pcs10gbr` | flattened with its seven submodules; BER_TIMER_CYCLES default (20142), 4 and 65536 | 40% |
+| `cdc_event_count` | WIDTH 16, 8, 3 and 1 (32 does not finish in SAT; L4 at 32) | 10% |
+| `eth_rs_10g` | default | 10% |
+| `axis_async_frame_fifo` | DATA_WIDTH/ADDR_WIDTH 3/2 and 2/3 in both drop modes, 1/1 (production sizes: L4 only) | 10% |
+| `csum_calc64` | TAG_W 2 and 1 | 10% |
+| `tx_csum_off64` | BUF_ADDR_WIDTH 3, 4 with META_ADDR_WIDTH 1, 2 and derived, and 5 passed induction and the initial-state check. The single-entry case used proof-only name alignment. | 10% |
+| `eth_mac_10g_tx` | default | 10% |
+| `eth_mac_10g_rx` | default, MAX_FRAME_STD/JUMBO 16378/16382 and 1518/1000 | 10% |
+| `eth_pause_10g` | default, LEVEL_W/LEVEL_MAX of RX FIFO address widths 11, 12 and 3, LEVEL_W 17 with a LEVEL_MAX that truncates | 10% |
+| `eth_mac_sys_10g` | Open. The flattened manifest uses the real submodules and frame FIFOs cut to 4 to 16 words. It exercises the default features, hash filtering with TX/RX and jumbo enabled at reset, and checksum offload in both directions. | 10% |
+
+The PCS's wider L4 tolerance is the same `case` lowering as above, in the
+encoder's and decoder's control code tables; flop counts match.
+`MAC_ADDR_AT_RESET` and `IP_ADDR_AT_RESET` are `std_logic_vector` generics
+(48 and 32 bits do not fit a VHDL integer). The system manifest uses their
+default values. L2 passed for `h_eth_rs_10g`, `h_eth_mac_10g_tx_loop`, and
+`h_eth_mac_10g_loop`. The flattened `h_eth_mac_sys_10g_loop` proof remains
+open. CI runs the remaining layers of both manifests with `--strict` and
+labels their L2 obligations open. Run them directly or enable `full_l2` on
+a manual parity workflow run to attempt the full proofs.
+
+The 2026-12-02 runs used source revision `7653f14`, translateHDL `be0ba18`,
+GHDL 4.1.0, and YoWASP Yosys `0.63.0.0.post1107`. They ran one job at a
+time with a one-CPU quota, a 3 GiB RAM cap, and swap disabled. L0 and L1
+passed for all three modules. The full L2 attempts used `clk2fflogic` and
+an eight-minute cap per run.
+
+- `tx_csum_off64` closed all five L2 cases, including the initial-state
+  checks. For BUF_ADDR_WIDTH 3 the local proof paired Verilog `meta_mem[0]`
+  with VHDL `meta_mem` as the same single-entry state. That alignment is
+  performed by `sim/parity/tx_csum_off64/prove_single_entry.py`, which
+  `run_all.py` invokes alongside the main manifest. L4 passed at the default
+  and BUF_ADDR_WIDTH 12, with cell
+  counts within 0.3%.
+- The flattened `eth_mac_sys_10g` proof timed out at TX and RX FIFO address
+  widths of 2. A separate full-model check found no counterexample in four
+  solver steps at those widths. A smaller proof of the integration logic
+  with child outputs shared between both sides also timed out.
+- The flattened `h_eth_mac_sys_10g_loop` proof timed out at OFFSET 0. A
+  separate proof closed for the harness state and wiring at offsets 0, 37
+  and 63. It gave both sides the same arbitrary MAC and PCS outputs and
+  compared the child inputs and harness outputs. This leaves the integrated
+  equivalence obligation open.
 
 ## L3 and board modules
 
@@ -194,17 +250,14 @@ in its manifest), including a wrong IDELAYE2 generic, a wrong MMCM divider,
 a process moved from `clk_200` to `clk_125`, two swapped pads, the IDELAY
 load after reset removed, and the `tlast`-from-`tvalid` one above.
 
-**Known Verilog bug, reproduced as-is.** `udp_echo` counts the received
-payload in ADDR_W+1 bits (12 at BUF_SIZE 1536), and the count wraps. A
-payload of exactly 4096 or 8192 bytes, which the ZCU106 build (MAX_FRAME
-9018, payloads up to 8972 bytes) can receive once `jumbo_en` is set, is
-accepted with length 0. The reply's end
-test compares the 12-bit byte counter with the 32-bit `payload_len - 1` and
-never matches, so the echo transmits until reset, reading past the buffer
-(x in Verilog, 0 in VHDL). Payloads of 4097 to 5632 and 8193 to 8972 bytes
-wrap to a short length and get a truncated reply. The Arty build (MAX_FRAME 1518) cannot
-receive such a frame. The VHDL behaves the same; the fix, for both languages,
-is a separate change.
+**Fixed Verilog bug, once reproduced as-is.** `udp_echo` counted the
+received payload in ADDR_W+1 bits (12 at BUF_SIZE 1536) and let the count
+wrap, so a jumbo datagram of 4096 or 8192 bytes was accepted with length 0
+and echoed until reset, and longer ones got a truncated reply; a datagram
+whose first bytes arrived while a reply went out had its remainder echoed.
+The port reproduced both. Both languages now stop the count at BUF_SIZE,
+drop a longer datagram whole, and take the accept / drop decision at a
+datagram's first byte (CHANGELOG).
 
 `zcu106_top` has two VHDL files, `zcu106_top.vhd` and `zcu106_top_lb.vhd`,
 both declaring entity `zcu106_top`: `ZCU106_SFP1_LB` adds ports, which a VHDL
@@ -259,9 +312,13 @@ cannot express them (`rgmii_if` with the real DDR cells of every target,
 exits 1 if anything does not pass.
 
 CI runs every manifest on every push and pull request to `main`
-([.github/workflows/parity.yml](../.github/workflows/parity.yml), one job
-running `run_all.py -j 4`, Ubuntu 24.04's GHDL 4.1). translateHDL and yowasp-yosys are pinned in
-that workflow. Bump them there, and rerun everything when you do.
+([.github/workflows/parity.yml](../.github/workflows/parity.yml)). Three
+hosted shards split the module directories and run two at a time, using
+Ubuntu 24.04's GHDL 4.1. The `parity` check requires all three shards to
+pass. The CI profile is strict for all executed layers. It reports the
+two flattened 10G L2 proofs as open, while the default local invocation
+still attempts them. translateHDL and yowasp-yosys are pinned in the
+workflow.
 
 ## Proof assumptions
 
@@ -334,16 +391,15 @@ that workflow. Bump them there, and rerun everything when you do.
 The VHDL is also simulated at production sizes, which the proofs do not use
 (full-depth FIFOs and the 4096x9 `mii_if` RX frame RAM, MAX_FRAME up to 9018):
 
-- **cocotb** (`sim/cocotb/`, phases 2 and 2b of `build_and_test.py`): every
-  suite runs on both languages, the Verilog under Icarus and the VHDL under
-  GHDL (`python sim/cocotb/run.py --hdl both`). The 53 suites include a port of
-  each of the 44 core Verilog testbenches, with the same DUT, parameters,
-  timing and checks, so both languages pass exactly the same tests. All 106
-  runs pass. Benches with several DUT instances use small wiring harnesses
-  (`sim/cocotb/hdl/`), each proven equivalent across the two languages
-  (`sim/parity/harness_*`). The ports never write a signal inside the design:
-  GHDL keeps a value written through its VPI for good. The two benches that
-  force internals are ported without the force:
+- **cocotb** (`sim/cocotb/`, phases 2 and 2b of `build_and_test.py`):
+  the 1G regression ran 53 suites in Icarus (Verilog) and GHDL (VHDL).
+  All 106 runs passed. The suites include ports of the 44 core Verilog
+  testbenches with the same DUT, parameters, timing and checks. The 1G
+  benches with several DUT instances use wiring harnesses
+  (`sim/cocotb/hdl/`) with equivalence proofs (`sim/parity/harness_*`).
+  The ports avoid writing internal signals because GHDL retains values
+  written through VPI. Two benches replace internal forcing with external
+  stimulus or smaller parameters:
   - `ETH-STATS` forces a counter to test saturation. Its port builds
     `eth_stats` with `STAT_CNT_W=3` and counts up to the maximum.
   - `RGMII-LOOPBACK` forces `gmii_cdc`'s RX inputs. Its port loops the TX

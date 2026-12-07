@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Leonardo Capossio - bard0 design
+# translateHDL parity manifest: cocotb harness
+# sim/cocotb/hdl/h_eth_mac_sys_10g_loop.v (golden) vs h_eth_mac_sys_10g_loop.vhd,
+# flattened with eth_mac_sys_10g and the PCS.
+# Run (needs ghdl + yosys): python <translateHDL>/scripts/parity.py sim/parity/harness_h_eth_mac_sys_10g_loop/parity.yml --strict
+#
+# The harness backs the eth_mac_sys_10g_loop and eth_mac_sys_10g_csum suites.
+# eth_mac_sys_10g and pcs10gbr have their own manifests in sim/parity/.
+# This manifest checks the harness wiring (the two clock domains,
+# the per-direction transceiver resets, the cut and the serial loopback with
+# its bit offset, generic pass-through). The frame FIFOs are cut to a few
+# words as in sim/parity/eth_mac_sys_10g. The checksum-offload configuration
+# uses OFFSET 37, and the other configurations exercise the slice ends.
+# L4 runs at the defaults with the pcs10gbr tolerance (see sim/parity/pcs10gbr).
+# version.vh here forwards to rtl/version.vh (iverilog include path, L1).
+version: 1
+name: harness_h_eth_mac_sys_10g_loop_parity
+description: h_eth_mac_sys_10g_loop cocotb harness, Verilog golden vs VHDL (flattened)
+
+golden:
+  language: verilog
+  top: h_eth_mac_sys_10g_loop
+  sources:
+    - ../../../rtl/crc32_d64.v
+    - ../../../rtl/async_fifo.v
+    - ../../../rtl/axis_async_frame_fifo.v
+    - ../../../rtl/cdc_event_count.v
+    - ../../../rtl/sync_fifo.v
+    - ../../../rtl/csum_calc64.v
+    - ../../../rtl/tx_csum_off64.v
+    - ../../../rtl/eth_mac_10g_tx.v
+    - ../../../rtl/eth_mac_10g_rx.v
+    - ../../../rtl/eth_rs_10g.v
+    - ../../../rtl/eth_pause_10g.v
+    - ../../../rtl/eth_mac_sys_10g.v
+    - ../../../rtl/pcs10gbr_enc.v
+    - ../../../rtl/pcs10gbr_dec.v
+    - ../../../rtl/pcs10gbr_scrambler.v
+    - ../../../rtl/pcs10gbr_gearbox_tx.v
+    - ../../../rtl/pcs10gbr_gearbox_rx.v
+    - ../../../rtl/pcs10gbr_block_lock.v
+    - ../../../rtl/pcs10gbr_ber_mon.v
+    - ../../../rtl/pcs10gbr.v
+    - ../../cocotb/hdl/h_eth_mac_sys_10g_loop.v
+
+candidate:
+  language: vhdl
+  std: "93"
+  top: h_eth_mac_sys_10g_loop
+  sources:
+    - ../../../rtl/vhdl/target/emz_target_sim.vhd
+    - ../../../rtl/vhdl/emz_util_pkg.vhd
+    - ../../../rtl/vhdl/emz_version_pkg.vhd
+    - ../../../rtl/vhdl/crc32_d64.vhd
+    - ../../../rtl/vhdl/async_fifo.vhd
+    - ../../../rtl/vhdl/axis_async_frame_fifo.vhd
+    - ../../../rtl/vhdl/cdc_event_count.vhd
+    - ../../../rtl/vhdl/sync_fifo.vhd
+    - ../../../rtl/vhdl/csum_calc64.vhd
+    - ../../../rtl/vhdl/tx_csum_off64.vhd
+    - ../../../rtl/vhdl/eth_mac_10g_tx.vhd
+    - ../../../rtl/vhdl/eth_mac_10g_rx.vhd
+    - ../../../rtl/vhdl/eth_rs_10g.vhd
+    - ../../../rtl/vhdl/eth_pause_10g.vhd
+    - ../../../rtl/vhdl/eth_mac_sys_10g.vhd
+    - ../../../rtl/vhdl/pcs10gbr_enc.vhd
+    - ../../../rtl/vhdl/pcs10gbr_dec.vhd
+    - ../../../rtl/vhdl/pcs10gbr_scrambler.vhd
+    - ../../../rtl/vhdl/pcs10gbr_gearbox_tx.vhd
+    - ../../../rtl/vhdl/pcs10gbr_gearbox_rx.vhd
+    - ../../../rtl/vhdl/pcs10gbr_block_lock.vhd
+    - ../../../rtl/vhdl/pcs10gbr_ber_mon.vhd
+    - ../../../rtl/vhdl/pcs10gbr.vhd
+    - ../../cocotb/hdl/h_eth_mac_sys_10g_loop.vhd
+
+interface:
+  top: h_eth_mac_sys_10g_loop
+
+formal:
+  enabled: true
+  engine: yosys
+  induct_depth: 20
+  modules:
+    - name: h_eth_mac_sys_10g_loop
+      param_sets:
+        - {OFFSET: 37, BER_TIMER_CYCLES: 4, TX_FIFO_ADDR_WIDTH: 4, RX_FIFO_ADDR_WIDTH: 2,
+           TX_CSUM_OFFLOAD: 1, RX_CSUM_OFFLOAD: 1}
+        - {OFFSET: 0, BER_TIMER_CYCLES: 4, TX_FIFO_ADDR_WIDTH: 2, RX_FIFO_ADDR_WIDTH: 2}
+        - {OFFSET: 63, BER_TIMER_CYCLES: 4, TX_FIFO_ADDR_WIDTH: 2, RX_FIFO_ADDR_WIDTH: 2}
+
+synth:
+  enabled: true
+  tolerance_pct: 40.0
+  param_sets:
+    - {}

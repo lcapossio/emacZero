@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Leonardo Capossio - bard0 design
+# translateHDL parity manifest: rtl/eth_mac_10g_tx.v (golden) vs rtl/vhdl/eth_mac_10g_tx.vhd.
+# Run (needs ghdl + yosys): python <translateHDL>/scripts/parity.py sim/parity/eth_mac_10g_tx/parity.yml --strict
+# The module has no parameters. Its CRC, crc32_d64 (proven on its own,
+# sim/parity/crc32_d64), is listed on both sides, so the proof covers the
+# whole flattened TX MAC.
+version: 1
+name: eth_mac_10g_tx_parity
+description: eth_mac_10g_tx Verilog golden vs VHDL port
+
+golden:
+  language: verilog
+  top: eth_mac_10g_tx
+  sources: [../../../rtl/crc32_d64.v, ../../../rtl/eth_mac_10g_tx.v]
+
+candidate:
+  language: vhdl
+  std: "93"
+  top: eth_mac_10g_tx
+  sources: [../../../rtl/vhdl/crc32_d64.vhd, ../../../rtl/vhdl/eth_mac_10g_tx.vhd]
+
+interface:
+  top: eth_mac_10g_tx
+
+formal:
+  enabled: true
+  engine: yosys
+  induct_depth: 20
+  bounded_depth: 30
+  modules:
+    - name: eth_mac_10g_tx
+
+synth:
+  enabled: true
+  tolerance_pct: 10.0

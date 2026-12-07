@@ -3,11 +3,10 @@
 [![sim](https://github.com/lcapossio/emacZero/actions/workflows/sim.yml/badge.svg?branch=main)](https://github.com/lcapossio/emacZero/actions/workflows/sim.yml?query=branch%3Amain)
 [![parity](https://github.com/lcapossio/emacZero/actions/workflows/parity.yml/badge.svg?branch=main)](https://github.com/lcapossio/emacZero/actions/workflows/parity.yml?query=branch%3Amain)
 
-Open-source 10/100/1G Ethernet MAC in Verilog 2001, with a VHDL-93 port that
-is formally proven equivalent to it ([docs/vhdl_port.md](docs/vhdl_port.md)).
-It connects through MII (10/100), GMII (1G, e.g. to a 1000BASE-X / SGMII
-PCS) or RGMII (10/100/1G, speed selected at run time), and has AXI4-Stream
-data ports and AXI4-Lite control.
+Open-source Ethernet MACs in Verilog 2001 with VHDL ports. `eth_mac_sys`
+supports 10/100/1000 Mb/s over MII, GMII or RGMII. `eth_mac_sys_10g`
+uses XGMII and pairs with `pcs10gbr` for 10GBASE-R. Both have AXI4-Stream
+data and AXI4-Lite control. See the [Verilog/VHDL verification status](docs/vhdl_port.md).
 
 ## Index
 
@@ -24,42 +23,50 @@ data ports and AXI4-Lite control.
 
 ## Features
 
-- **AXI4-Stream TX/RX**: byte-wide, with buffered RX back-pressure.
-- **AXI4-Lite registers**: MAC address, TX/RX enable, promiscuous mode, run-time
-  speed select, jumbo enable, checksum offload controls
-  ([docs/registers.md](docs/registers.md)).
-- **PHY interfaces**: MII (10/100, store-and-forward CDC FIFOs), GMII (1G),
-  RGMII (10/100/1G, `RGMII_SPEEDS` drops the unused rates).
-- **Jumbo frames**: up to 9018 bytes on GMII and RGMII (`MAX_FRAME`).
-- **Checksum offload** (optional, per direction): IPv4 header, TCP, UDP, ICMP
-  and ICMPv6 over IPv4 and IPv6, inserted on TX, verified on RX.
-- **802.3x PAUSE**: send, honour, and automatic PAUSE from the RX FIFO level.
-- **CRC-32** FCS generation and checking, minimum-frame padding, 12-byte IFG.
-- **MAC address filtering**: unicast, broadcast, optional multicast hash,
-  promiscuous.
-- **Statistics counters** (32-bit, saturating), **MDIO master** (Clause 22
-  and 45), **interrupts** (TX done, RX frame, MDIO done).
-- **Vendor-agnostic**: DDR I/O wrappers for Xilinx 7-series and UltraScale+,
-  portable async FIFO.
-- **Optional L3 helpers** (`rtl/net/`): IPv4/ICMP/UDP parser, ICMP and UDP
-  echo, UDP blast generator, iperf2 sink.
-
-The details and limits of each are in
-[docs/integration.md](docs/integration.md).
+- **AXI4-Stream TX/RX** with buffered RX back-pressure and **AXI4-Lite** control and statistics.
+- **Optional checksum offload** per direction for IPv4 headers, TCP, UDP, ICMP
+  and ICMPv6. TX inserts checksums and RX verifies them.
+- **802.3x PAUSE** generation and reception, with automatic PAUSE based on RX occupancy.
+- **CRC-32 FCS**, minimum-frame padding, interframe gap handling and MAC address filtering.
 
 ## Architecture
 
-Rendered block diagrams are clock-domain coloured and clickable for the full SVG.
+### 10/100/1000 Mb/s MAC
 
-[![emacZero Arty A7 top-level architecture](docs/architecture.svg)](docs/architecture.svg)
+`eth_mac_sys` has 8-bit AXI4-Stream ports. Select MII for 10/100 Mb/s, GMII
+for 1 Gb/s, or RGMII for 10/100/1000 Mb/s with run-time speed selection.
+`RGMII_SPEEDS` can omit unused rates. GMII and RGMII support frames up to
+9018 bytes with `MAX_FRAME`. The core provides 32-bit saturating counters,
+Clause 22/45 MDIO, TX/RX/MDIO interrupts, and optional multicast hash filtering.
+The RTL uses portable async FIFOs and includes DDR I/O wrappers for Xilinx
+7-series and UltraScale+. See the [integration guide](docs/integration.md)
+and [register map](docs/registers.md).
 
-[![eth_mac_sys architecture](docs/eth_mac_sys_architecture.svg)](docs/eth_mac_sys_architecture.svg)
+[![eth_mac_sys datapaths, clock crossings and PHY interfaces](docs/eth_mac_sys_architecture.svg)](docs/eth_mac_sys_architecture.svg)
 
-The top level is `eth_mac_sys`: registers, statistics, MAC, PHY interface and
-MDIO. The source files, ports and clocking rules are in
-[docs/integration.md](docs/integration.md).
+The Arty A7 reference design uses MII and demonstrates the optional L3 helpers
+in `rtl/net/`, including IPv4 parsing, ICMP and UDP echo, UDP traffic generation,
+and an iperf2 UDP sink. See the [Arty A7 demo](fpga/arty_a7/README.md).
+
+[![Arty A7 demo with MII PHY, packet sources and RX services](docs/architecture.svg)](docs/architecture.svg)
+
+### 10 Gb/s MAC and 10GBASE-R PCS
+
+`eth_mac_sys_10g` has 64-bit AXI4-Stream ports and separate TX and RX XGMII
+clock domains. Async frame FIFOs cross between those domains and the application
+clock. The MAC includes the reconciliation sublayer (RS). `pcs10gbr` handles
+64b/66b coding, scrambling and the gearbox between XGMII and the raw GT
+datapath. The ZCU106 reference design instantiates one MAC and PCS per SFP+
+port. See the [ZCU106 10GBASE-R design](fpga/zcu106/README.md#10gbase-r-bring-up-work-in-progress).
+
+The PCS drives `xgmii_tx_ready` to advance MAC TX for 32 of every 33 cycles.
+On RX, the MAC consumes XGMII words when the PCS asserts `xgmii_rx_valid`.
+
+[![One ZCU106 10GBASE-R lane with the 10G MAC, PCS and GTH transceiver](docs/eth_mac_sys_10g_architecture.svg)](docs/eth_mac_sys_10g_architecture.svg)
 
 ## Usage
+
+### 10/100/1000 Mb/s integration
 
 **FuseSoC**: see [emaczero.core](emaczero.core).
 
@@ -118,7 +125,22 @@ does both). The full register map is in [docs/registers.md](docs/registers.md).
 [examples/eth_mac_sys_minimal/](examples/eth_mac_sys_minimal/) is a
 copy-paste wrapper that exposes every port with no demo logic.
 
+### 10 Gb/s integration
+
+Use the [Verilog file list](rtl/eth_mac_sys_10g.f) or the
+[VHDL file list](rtl/eth_mac_sys_10g_vhdl.f) for `eth_mac_sys_10g` and
+`pcs10gbr`. See the [10G VHDL simulation and formal proof status](docs/vhdl_port.md#10g-modules).
+
+Build the ZCU106 dual-SFP+ Verilog design with Vivado from the repository root.
+
+```bash
+git submodule update --init -- fcapz
+vivado -mode batch -source fpga/zcu106/scripts/build_zcu106_10g.tcl
+```
+
 ## Software
+
+The drivers below target `eth_mac_sys`.
 
 - **Bare metal**: C99 driver in [sw/emaczero/](sw/emaczero/), two files, no
   malloc, no OS calls ([sw/README.md](sw/README.md)).
@@ -135,10 +157,16 @@ copy-paste wrapper that exposes every port with no demo logic.
   bidirectional test ran 95.68 Mb/s to the PC and 95.78 Mb/s from it,
   with no gaps (2026-09-23).
   See [fpga/arty_a7/README.md](fpga/arty_a7/README.md).
-- **ZCU106**: GMII behind the AMD 1G/2.5G PCS/PMA (1000BASE-X on SFP0). Through
-  a 1000BASE-T copper SFP to a PC it ran 10 minutes full duplex with no frame
-  lost: 957 Mb/s of UDP payload sent (100% of line rate) and 955 Mb/s received.
+- **ZCU106 at 1 Gb/s**: GMII behind the AMD 1G/2.5G PCS/PMA configured for
+  1000BASE-X on SFP0. Through a 1000BASE-T copper SFP to a PC it ran 10 minutes
+  full duplex with zero lost frames, sending 957 Mb/s of UDP payload (100% of
+  line rate) and receiving 955 Mb/s.
   See [fpga/zcu106/README.md](fpga/zcu106/README.md).
+- **ZCU106 at 10 Gb/s**: a 5 s direct SFP0-to-SFP1 fibre test on the derived-clock
+  build reached 99.99% of wire rate in both directions simultaneously.
+  See the [derived-clock build results](fpga/zcu106/README.md#vivado-clock-and-cdc-review).
+
+2.5 Gb/s Ethernet has no validated board build in this repository.
 
 ## Testing
 

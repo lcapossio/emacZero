@@ -7,6 +7,93 @@ This project does not yet maintain long-lived release branches.
 
 ### Added
 
+- 10GBASE-R, work in progress: a clean-room PCS
+  (`rtl/pcs10gbr*.v`, IEEE 802.3 clause 49: 64b/66b encoder and decoder with
+  the receive state machine, scrambler, 66:64 gearboxes, block lock, BER
+  monitor) with cocotb suites against a reference model, and a ZCU106 SFP0
+  bring-up design (`fpga/zcu106/`, `build_zcu106_10g.tcl`) that drives the
+  GTH primitives directly with its own reset sequencer, no AMD IP, and runs
+  test frames through the PCS and the GT: block lock to a 10G switch and
+  error-free near-end PMA loopback at full rate on the board. A 64-bit
+  transmit MAC (`rtl/eth_mac_10g_tx.v`: start in lane 0 or 4, padding, FCS
+  over 8 bytes per cycle with `rtl/crc32_d64.v`, deficit idle count for line
+  rate at every length; tuser sends a wrong FCS) and receive MAC
+  (`rtl/eth_mac_10g_rx.v`: lane-4 realignment, FCS check and strip; tuser on
+  a bad FCS, runt, oversize frame with VLAN and jumbo limits, error
+  character, frame cut short, or unqualified start) for the PCS's XGMII. On
+  the ZCU106 (MAC mode of the bring-up design, near-end PMA loopback) they
+  carry 64-byte frames at the full 14.88 Mpps and 1514 to 9000-byte frames
+  at line rate with every frame checked.
+- 10G MAC system `rtl/eth_mac_sys_10g.v` (filelist `rtl/eth_mac_sys_10g.f`):
+  64-bit AXI4-Stream in an application clock domain (200 MHz for line rate)
+  to and from the PCS's XGMII, through store-and-forward frame FIFOs
+  (`rtl/axis_async_frame_fifo.v`; the TX MAC only starts whole frames, so it
+  never underruns; the RX side drops whole frames that fail the address
+  filter, arrive while RX is disabled, are bad, or find the FIFO full), and
+  AXI4-Lite CSRs that keep the 1G core's offsets where they overlap (CTRL,
+  station address, multicast hash, SCRATCH, CAPS with a 10G bit) plus TX/RX
+  frame and byte counters (64-bit) and error, drop and lock-loss counters.
+  A transceiver TX or RX reset resets that direction's FIFO on both sides,
+  so no stale FIFO memory is read after it; the AXIS ports stay well formed
+  through it. The ZCU106 10G design's MAC mode now runs through it, with
+  its CSRs reached over the fcapz EIO.
+- ZCU106 10G design on two ports: SFP0 and SFP1 share QPLL0, each with its
+  own channel, reset sequencer, PCS, MAC system, test traffic and EIO block;
+  `sfp10g_test.py dual` runs MAC-mode traffic both ways over a fibre between
+  the cages and checks every frame and both MACs' counters. On the board
+  both directions run at once at line rate, 64 to 9018 bytes with the FCS,
+  with no error. cocotb suite `mac10g_dual` simulates the two ports' logic
+  crossed. `--udp` makes the test traffic IPv4 / UDP datagrams (header
+  checksum, UDP checksum 0), every header field checked at the far end:
+  over the fibre, 8972-byte datagrams carry 9.93 Gb/s of UDP payload each
+  way, the most the link can carry. cocotb suite `axis_test64` checks the
+  generator and checker alone. The constraints bound the FIFO crossings
+  between the application clock and the GT clocks to 4 ns instead of
+  cutting them, so Gray pointers and bundled data stay in order.
+- 10G link fault signalling (`rtl/eth_rs_10g.v`, IEEE 802.3 clause 46) in
+  `eth_mac_sys_10g`: local and remote faults reported in STATUS `[3]` /
+  `[4]` and counted (`0xA8` LOCAL_FAULTS, `0xAC` REMOTE_FAULTS); remote
+  fault sequences sent in place of idles during a local fault; with either
+  fault, no new frame starts and `s_axis` is held off until it clears.
+  `sfp10g_test.py fault` inhibits SFP1's transmitter during dual traffic
+  (new EIO bit; the board cannot turn its lasers off) and checks both
+  ends' reports and that the lit direction loses nothing.
+  cocotb suite `eth_rs_10g` checks it against a model of the clause 46
+  rules; `eth_mac_sys_10g_loop` cuts the line in the middle of traffic.
+- 10G service path: `fpga/zcu106/rtl/net_service64.v` puts the demo L3
+  stack (ARP responder, ping, UDP echo) behind a 64-bit MAC stream, one
+  byte per clock, and the ZCU106 10G design's service mode (EIO
+  `ctrl[122]`, `sfp10g_test.py service --ip`) connects it to a port's
+  `eth_mac_sys_10g` in place of the test traffic, so a PC can reach the
+  port through a 10G switch; each of the MAC's streams changes over between
+  frames, never while a beat is on offer. `eth_mac_sys_10g` gains the 1G map's IP_ADDR register (`0x40`,
+  `cfg_ip_addr`). cocotb suite `net_service64`.
+- 10G PAUSE (`rtl/eth_pause_10g.v`, in `eth_mac_sys_10g`): the 1G map's
+  PAUSE_CTRL, PAUSE_QUANTA, PAUSE counters and automatic PAUSE registers
+  (CAPS `[3]`), STATUS `[5]` TX paused. Received PAUSE frames are recognized
+  ahead of the filter and hold data frames for exactly 8 XGMII words per
+  quantum, counted from the end of the frames already committed; our own
+  PAUSE frames go ahead of queued data frames and are held only by a link
+  fault. Automatic PAUSE runs from the RX FIFO level. The ZCU106 10G design
+  gets a checker throttle (EIO `ctrl[127:124]`) and `sfp10g_test.py pause`.
+  The XDC bounds each port's RX to TX clock paths instead of cutting them.
+- 10G checksum offload in `eth_mac_sys_10g` (parameters `TX_CSUM_OFFLOAD`,
+  `RX_CSUM_OFFLOAD`; CTRL[7] / CTRL[9], CAPS `[1]` / `[2]`, `0x80`
+  RX_ERR_CSUM, as on the 1G core): `rtl/csum_calc64.v` sums IPv4 / IPv6
+  TCP, UDP and ICMP packets 8 bytes per cycle; `rtl/tx_csum_off64.v` stores
+  each TX frame and writes its checksums at line rate; on RX a frame with a
+  wrong checksum is dropped like a bad frame, or flagged with passthrough.
+  IPv4 options are scanned for source routes rather than walked. The
+  ZCU106 10G design builds both, with a checksum test mode (EIO `ctrl[53]`,
+  `sfp10g_test.py mac --csum`). cocotb suites `csum_calc64`,
+  `tx_csum_off64`, `tx_csum_off64_small`, `eth_mac_sys_10g_csum`.
+- VHDL-93 port of the 10G MAC system and the 10GBASE-R PCS
+  (`rtl/eth_mac_sys_10g_vhdl.f`, tops `eth_mac_sys_10g` and `pcs10gbr`):
+  the reusable 10G cocotb suites run on both languages. Strict formal parity
+  remains open for the flattened MAC system, its loopback harness, and the
+  updated TX checksum inserter (`sim/parity/`). The station and IP address
+  reset values are `std_logic_vector` generics.
+  The ZCU106 10G board logic stays Verilog.
 - Automatic PAUSE (`PAUSE_CTRL[2]` auto_en): when the RX FIFO between the
   MAC and `m_axis` fills to PAUSE_XOFF (`0x9C`), the MAC sends a PAUSE frame
   with `PAUSE_QUANTA`, repeats it every PAUSE_REFRESH (`0xA4`) quanta while
@@ -186,15 +273,18 @@ This project does not yet maintain long-lived release branches.
   TXC 90 degrees behind the system clock, the release has a 2 ns window and
   fails recovery timing (WNS -0.2 to -0.35 ns on the Arty RGMII self-test
   builds). It has not shown up on hardware.
-- `udp_echo` (Verilog, and the VHDL port, which reproduces it): at `BUF_SIZE`
-  1536 the received payload length wraps every 4096 bytes. A payload of
-  exactly 4096 or 8192 bytes is accepted with length 0, and the echo then
-  transmits until reset; payloads of 4097 to 5632 and 8193 to 8972 bytes get a
-  truncated reply. Only a build that can receive such a frame is affected:
-  the ZCU106 demo (MAX_FRAME 9018) once `jumbo_en` is set, not the Arty build
-  (MAX_FRAME 1518).
 
 ### Fixed
+
+- `udp_echo` (Verilog and VHDL): the received payload length wrapped every
+  4096 bytes at `BUF_SIZE` 1536, so a jumbo datagram of exactly 4096 or 8192
+  bytes was accepted with length 0 and echoed until reset, and 4097 to 5632
+  or 8193 to 8972 bytes got a truncated reply (ZCU106 demo with `jumbo_en`;
+  the Arty build cannot receive such a frame). The count now stops at
+  `BUF_SIZE` and a longer datagram is dropped whole. Also, a datagram whose
+  first bytes arrived while a reply was going out had its remainder echoed
+  as a datagram of its own; it is now dropped whole, the decision taken at
+  its first byte as `icmp_echo` does. Proven equivalent.
 
 - Arty demo and L3 helpers, hardening after an external probe of the demo:
   - The Arty `test_sequencer` (Verilog and VHDL) enabled the MAC with CTRL

@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="420" viewBox="0 0 1160 420" role="img" aria-labelledby="title desc">
+  <title id="title">10 Gb/s MAC and 10GBASE-R PCS</title>
+  <desc id="desc">The MAC datapath for one of the two ZCU106 SFP+ lanes. In the application domain TX passes through optional checksum offload, an asynchronous frame FIFO, the TX MAC and reconciliation sublayer, then XGMII and PCS to the GT transceiver. On receive, the GT and PCS feed the reconciliation sublayer and RX MAC, and an asynchronous frame FIFO returns the data to the application. The two PCS directions run on separate nominal 161.13 MHz clocks; the RX clock is recovered from the link.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0 0 L9 4.5 L0 9 Z" fill="#adc2db"/>
+    </marker>
+    <linearGradient id="tx-cdc">
+      <stop offset="50%" stop-color="#192d49"/>
+      <stop offset="50%" stop-color="#183b31"/>
+    </linearGradient>
+    <linearGradient id="rx-cdc">
+      <stop offset="50%" stop-color="#192d49"/>
+      <stop offset="50%" stop-color="#33264d"/>
+    </linearGradient>
+  </defs>
+  <style>
+    text { font-family: system-ui, "Segoe UI", sans-serif; fill: #eef5ff; }
+    .heading { font-size: 25px; font-weight: 730; }
+    .subtitle { font-size: 15px; fill: #adc2db; }
+    .group { font-size: 15px; font-weight: 680; }
+    .label { font-size: 16px; font-weight: 650; }
+    .module { font-family: Consolas, "Liberation Mono", monospace; font-size: 16px; font-weight: 650; }
+    .sub { font-size: 14px; fill: #b8c9df; }
+    .interface { font-size: 14px; font-weight: 650; fill: #d1def0; }
+    .canvas { fill: #0d1420; stroke: #40516b; }
+    .outline { fill: none; stroke: #526683; stroke-width: 1.25; }
+    .app-region { fill: #121f34; stroke: #354f75; }
+    .media-region { fill: #112923; stroke: #315d50; }
+    .rx-region { fill: #211b32; stroke: #584776; }
+    .block { stroke-width: 1.3; }
+    .app { fill: #192d49; stroke: #6f96ca; }
+    .media { fill: #183b31; stroke: #61a68e; }
+    .receive { fill: #33264d; stroke: #9a80c7; }
+    .neutral { fill: #212d41; stroke: #758ba9; }
+    .flow, .control { fill: none; stroke: #adc2db; stroke-width: 1.6; stroke-linejoin: round; }
+    .control { stroke-dasharray: 5 4; }
+    .tx-cdc { fill: url(#tx-cdc); stroke: #82a9b0; }
+    .rx-cdc { fill: url(#rx-cdc); stroke: #9885c3; }
+  </style>
+
+  <rect class="canvas" x="0.5" y="0.5" width="1159" height="419" rx="18"/>
+  <text x="28" y="42" class="heading">10 Gb/s MAC and 10GBASE-R PCS</text>
+  <text x="29" y="68" class="subtitle">ZCU106 · One of two SFP+ lanes at 10.3125 Gb/s</text>
+  <rect class="outline" x="168" y="93" width="500" height="306" rx="11"/>
+  <rect class="app-region" x="28" y="132" width="368" height="251" rx="11"/>
+  <text x="42" y="154" class="group">Application clock · 200 MHz</text>
+  <rect class="media-region" x="410" y="132" width="722" height="100" rx="11"/>
+  <text x="424" y="154" class="group">TX clock · 161.13 MHz</text>
+  <rect class="rx-region" x="410" y="244" width="722" height="100" rx="11"/>
+  <text x="424" y="266" class="group">Recovered RX clock · 161.13 MHz</text>
+  <text x="183" y="117" class="module">eth_mac_sys_10g</text>
+  <text x="811" y="117" class="module" text-anchor="middle">pcs10gbr</text>
+  <text x="969" y="117" class="module" text-anchor="middle">GTHE4</text>
+  <text x="1082" y="117" class="label" text-anchor="middle">SFP+</text>
+  <rect class="block app" x="42" y="165" width="108" height="54" rx="11"/>
+  <text x="96" y="189" class="label" text-anchor="middle">TX AXIS</text>
+  <text x="96" y="209" class="sub" text-anchor="middle">64-bit</text>
+  <rect class="block app" x="183" y="165" width="137" height="54" rx="11"/>
+  <text x="251.5" y="189" class="label" text-anchor="middle">TX offload</text>
+  <text x="251.5" y="209" class="sub" text-anchor="middle">Optional checksum</text>
+  <rect class="block tx-cdc" x="343" y="165" width="129" height="54" rx="11"/>
+  <text x="407.5" y="189" class="label" text-anchor="middle">TX frame FIFO</text>
+  <text x="407.5" y="209" class="sub" text-anchor="middle">Async CDC</text>
+  <rect class="block media" x="497" y="165" width="151" height="54" rx="11"/>
+  <text x="572.5" y="189" class="label" text-anchor="middle">TX MAC + RS</text>
+  <text x="572.5" y="209" class="sub" text-anchor="middle">Framing and PAUSE</text>
+  <rect class="block media" x="753" y="165" width="116" height="54" rx="11"/>
+  <text x="811" y="189" class="label" text-anchor="middle">PCS TX</text>
+  <text x="811" y="209" class="sub" text-anchor="middle">64b/66b encode</text>
+  <rect class="block media" x="925" y="165" width="88" height="54" rx="11"/>
+  <text x="969" y="197" class="label" text-anchor="middle">GT TX</text>
+  <rect class="block media" x="1050" y="165" width="65" height="54" rx="11"/>
+  <text x="1082.5" y="197" class="label" text-anchor="middle">TX</text>
+  <rect class="block app" x="42" y="277" width="108" height="54" rx="11"/>
+  <text x="96" y="301" class="label" text-anchor="middle">RX AXIS</text>
+  <text x="96" y="321" class="sub" text-anchor="middle">64-bit</text>
+  <rect class="block rx-cdc" x="343" y="277" width="129" height="54" rx="11"/>
+  <text x="407.5" y="301" class="label" text-anchor="middle">RX frame FIFO</text>
+  <text x="407.5" y="321" class="sub" text-anchor="middle">Async CDC</text>
+  <rect class="block receive" x="497" y="277" width="151" height="54" rx="11"/>
+  <text x="572.5" y="301" class="label" text-anchor="middle">RS + RX MAC</text>
+  <text x="572.5" y="321" class="sub" text-anchor="middle">Filter, FCS, checksum</text>
+  <rect class="block receive" x="753" y="277" width="116" height="54" rx="11"/>
+  <text x="811" y="301" class="label" text-anchor="middle">PCS RX</text>
+  <text x="811" y="321" class="sub" text-anchor="middle">64b/66b decode</text>
+  <rect class="block receive" x="925" y="277" width="88" height="54" rx="11"/>
+  <text x="969" y="309" class="label" text-anchor="middle">GT RX</text>
+  <rect class="block receive" x="1050" y="277" width="65" height="54" rx="11"/>
+  <text x="1082.5" y="309" class="label" text-anchor="middle">RX</text>
+  <text x="701" y="182" class="interface" text-anchor="middle">XGMII</text>
+  <text x="701" y="212" class="sub" text-anchor="middle">64+8 · ready</text>
+  <text x="701" y="294" class="interface" text-anchor="middle">XGMII</text>
+  <text x="701" y="324" class="sub" text-anchor="middle">64+8 · valid</text>
+  <text x="897" y="182" class="sub" text-anchor="middle">64-bit</text>
+  <text x="897" y="294" class="sub" text-anchor="middle">64-bit</text>
+  <path class="flow" d="M150 192 H183" marker-end="url(#arrow)"/>
+  <path class="flow" d="M320 192 H343" marker-end="url(#arrow)"/>
+  <path class="flow" d="M472 192 H497" marker-end="url(#arrow)"/>
+  <path class="flow" d="M648 192 H753" marker-end="url(#arrow)"/>
+  <path class="flow" d="M869 192 H925" marker-end="url(#arrow)"/>
+  <path class="flow" d="M1013 192 H1050" marker-end="url(#arrow)"/>
+  <path class="flow" d="M1050 304 H1013" marker-end="url(#arrow)"/>
+  <path class="flow" d="M925 304 H869" marker-end="url(#arrow)"/>
+  <path class="flow" d="M753 304 H648" marker-end="url(#arrow)"/>
+  <path class="flow" d="M497 304 H472" marker-end="url(#arrow)"/>
+  <path class="flow" d="M343 304 H150" marker-end="url(#arrow)"/>
+  <rect class="block neutral" x="42" y="342" width="108" height="32" rx="11"/>
+  <text x="96" y="363" class="label" text-anchor="middle">AXI4-Lite</text>
+  <rect class="block app" x="183" y="342" width="184" height="32" rx="11"/>
+  <text x="275" y="363" class="label" text-anchor="middle">Control and statistics</text>
+  <path class="control" d="M150 358 H183" marker-end="url(#arrow)"/>
+</svg>

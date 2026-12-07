@@ -2,8 +2,8 @@
 # Copyright (c) 2026 Leonardo Capossio - bard0 design
 #
 # Formal equivalence of the VHDL port (rtl/vhdl/) against the Verilog golden
-# (rtl/). Runs every translateHDL manifest in sim/parity/ with --strict
-# (sim/parity/run_all.py). See docs/vhdl_port.md.
+# (rtl/). Runs the strict CI profile in sim/parity/run_all.py.
+# See docs/vhdl_port.md for the open L2 obligations.
 
 name: parity
 
@@ -13,6 +13,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      full_l2:
+        description: Also attempt the two open flattened 10G L2 proofs
+        type: boolean
+        default: false
 
 env:
   # translateHDL and Yosys are pinned so a proof result only changes when this
@@ -21,12 +26,17 @@ env:
   YOWASP_YOSYS_VERSION: 0.63.0.0.post1107
 
 jobs:
-  parity:
+  parity_shards:
+    name: parity shard ${{ matrix.shard }}
     # Pinned: Ubuntu 24.04's GHDL is 4.1. GHDL 6 leaves some proofs unclosed
     # (docs/vhdl_port.md).
     runs-on: ubuntu-24.04
-    # The modules run 4 at a time; eth_mac_sys alone takes about 11 minutes.
-    timeout-minutes: 45
+    # Separate hosted workers give the large proofs independent CPU and RAM.
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
 
@@ -53,8 +63,25 @@ jobs:
           pip install "yowasp-yosys==${YOWASP_YOSYS_VERSION}" pyyaml
           yowasp-yosys -V
 
-      - name: Prove every module
+      - name: Run parity shard
         env:
           GHDL: ghdl
           YOSYS: yowasp-yosys
-        run: python sim/parity/run_all.py --translatehdl .translatehdl -j 4
+          FULL_L2: ${{ inputs.full_l2 }}
+        run: |
+          options=()
+          if [[ "$FULL_L2" != 'true' ]]; then
+            options+=(--ci)
+          fi
+          python sim/parity/run_all.py --translatehdl .translatehdl -j 2 \
+            --shard ${{ matrix.shard }} 3 "${options[@]}"
+
+  parity:
+    runs-on: ubuntu-24.04
+    needs: parity_shards
+    if: ${{ always() }}
+    steps:
+      - name: Require every shard to pass
+        env:
+          PARITY_RESULT: ${{ needs.parity_shards.result }}
+        run: test "$PARITY_RESULT" = success

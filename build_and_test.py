@@ -244,6 +244,33 @@ LINT_SOURCES = [
     "fpga/arty_a7/rtl/arty_tx_arbiter.v",
     "rtl/axil_arb2.v",
     "rtl/eth_mac_sys.v",
+    "rtl/pcs10gbr_enc.v",
+    "rtl/pcs10gbr_dec.v",
+    "rtl/pcs10gbr_scrambler.v",
+    "rtl/pcs10gbr_gearbox_tx.v",
+    "rtl/pcs10gbr_gearbox_rx.v",
+    "rtl/pcs10gbr_block_lock.v",
+    "rtl/pcs10gbr_ber_mon.v",
+    "rtl/pcs10gbr.v",
+    "rtl/crc32_d64.v",
+    "rtl/eth_mac_10g_tx.v",
+    "rtl/eth_mac_10g_rx.v",
+    "rtl/eth_rs_10g.v",
+    "rtl/eth_pause_10g.v",
+    "rtl/axis_async_frame_fifo.v",
+    "rtl/cdc_event_count.v",
+    "rtl/csum_calc64.v",
+    "rtl/tx_csum_off64.v",
+    "rtl/eth_mac_sys_10g.v",
+    "fpga/zcu106/rtl/gt10g_reset.v",
+    "fpga/zcu106/rtl/xgmii_test_gen.v",
+    "fpga/zcu106/rtl/xgmii_test_chk.v",
+    "fpga/zcu106/rtl/axis_test_gen64.v",
+    "fpga/zcu106/rtl/axis_test_chk64.v",
+    "fpga/zcu106/rtl/axil_cmd_master.v",
+    "fpga/arty_a7/rtl/arp_responder.v",
+    "fpga/zcu106/rtl/net_service64.v",
+    "fpga/zcu106/rtl/zcu106_10g_lane.v",
 ]
 
 LINT_SUPPRESS = [
@@ -267,6 +294,26 @@ VERILATOR_LINT_ARGS = [
     "-Wno-SYNCASYNCNET",
     "-f", "rtl/eth_mac_sys.f",
 ]
+
+# Further Verilator lint runs with the same flags: (top module, filelist,
+# extra arguments such as -G parameter overrides)
+VERILATOR_LINT_EXTRA_TOPS = [
+    ("eth_mac_sys_10g", "rtl/eth_mac_sys_10g.f"),
+    ("eth_mac_sys_10g", "rtl/eth_mac_sys_10g.f",
+     "-GTX_CSUM_OFFLOAD=1", "-GRX_CSUM_OFFLOAD=1"),
+    ("pcs10gbr", "rtl/eth_mac_sys_10g.f"),
+]
+
+
+def _verilator_lint_cmds():
+    """The 1G top's lint command, then one per VERILATOR_LINT_EXTRA_TOPS."""
+    cmds = [" ".join([VERILATOR_BIN, *VERILATOR_LINT_ARGS])]
+    for top, flist, *extra in VERILATOR_LINT_EXTRA_TOPS:
+        args = list(VERILATOR_LINT_ARGS)
+        args[args.index("--top-module") + 1] = top
+        args[args.index("-f") + 1] = flist
+        cmds.append(" ".join([VERILATOR_BIN, *args, *extra]))
+    return cmds
 
 
 def _incdir_args():
@@ -298,7 +345,7 @@ def _find_wsl():
 
 def run_verilator_lint():
     header("PHASE 0b: Verilator lint")
-    cmd = " ".join([VERILATOR_BIN, *VERILATOR_LINT_ARGS])
+    cmd = " && ".join(_verilator_lint_cmds())
     wsl = _find_wsl()
 
     if shutil.which(VERILATOR_BIN):
@@ -377,6 +424,8 @@ VHDL_FILELIST = os.path.join(PROJECT_DIR, "rtl", "eth_mac_sys_vhdl.f")
 VHDL_TARGETS = ("sim", "xilinx_7series", "xilinx_ultrascale_plus",
                 "intel_cyclone", "none")
 VHDL_L3_FILELIST = os.path.join(PROJECT_DIR, "rtl", "eth_mac_sys_l3_vhdl.f")
+VHDL_10G_FILELIST = os.path.join(PROJECT_DIR, "rtl", "eth_mac_sys_10g_vhdl.f")
+VHDL_10G_TOPS = ("eth_mac_sys_10g", "pcs10gbr")
 
 # Proof-only models in sim/parity/ generated from (or checked against) the
 # real RTL; each script exits 1 when its model is stale.
@@ -535,6 +584,33 @@ def run_ghdl_lint():
             print(f"    {line}")
     else:
         ok(f"GHDL lint (L3 + board VHDL): analyse + elaborate {len(tops)} tops")
+
+    # 10G MAC system and PCS: target-independent, a work library of its own
+    # (it shares async_fifo and sync_fifo with the 1G list).
+    rel = f"sim/.ghdl_{os.getpid()}_10g"
+    workdir = os.path.join(PROJECT_DIR, rel)
+    os.makedirs(workdir, exist_ok=True)
+    with open(VHDL_10G_FILELIST, "r", encoding="utf-8") as f:
+        srcs = [up + ln.strip() for ln in f if ln.strip() and not ln.startswith("#")]
+    steps = [f"cd {rel}", "{q} -a --std=93 " + " ".join(srcs)]
+    steps += ["{q} -e --std=93 " + e for e in VHDL_10G_TOPS]
+    script = " && ".join(steps)
+    try:
+        if ghdl:
+            rc, stdout, stderr = run_cmd(script.format(q=f'"{ghdl}"'),
+                                         cwd=PROJECT_DIR, timeout=600)
+        else:
+            rc, stdout, stderr = _wsl_run(wsl, script.format(q="ghdl"), 600)
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+    if rc != 0:
+        all_ok = False
+        fail("GHDL lint (10G VHDL)")
+        output = "\n".join(x for x in [stdout.strip(), stderr.strip()] if x)
+        for line in output.splitlines()[:20]:
+            print(f"    {line}")
+    else:
+        ok("GHDL lint (10G VHDL): analyse + elaborate " + ", ".join(VHDL_10G_TOPS))
     return all_ok
 
 

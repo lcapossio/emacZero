@@ -339,7 +339,8 @@ so a driver need not be told them separately. Writes are ignored.
 | `[2]` | rx_csum | `RX_CSUM_OFFLOAD=1`: `CTRL[9]` turns the RX checksum checker on |
 | `[3]` | auto_pause | Automatic PAUSE (`PAUSE_CTRL[2]`, PAUSE_XOFF / XON / REFRESH) exists |
 | `[8:4]` | rx_fifo_aw | `RX_AXIS_ADDR_WIDTH`: the RX FIFO holds `2**rx_fifo_aw` bytes |
-| `[15:9]` | reserved | `0` |
+| `[9]` | core_10g | `0` here; `1` on `eth_mac_sys_10g`, whose map is in [10G core](#10g-core-eth_mac_sys_10g) |
+| `[15:10]` | reserved | `0` |
 | `[31:16]` | max_frame | `MAX_FRAME`, in bytes (low 16 bits) |
 
 `CTRL[7]` and `CTRL[9]` read back as written whether or not the logic behind
@@ -424,6 +425,136 @@ for the receive path to keep up with back-to-back frames: 125 MHz at 1G,
 50 MHz or more at 100M (the MII path takes three clocks a byte before the
 FIFO; at 25 MHz it refuses bytes upstream however low PAUSE_XOFF is).
 `RX_DROP` and `RX_ERR_OVERFLOW` show when the headroom was not enough.
+
+## 10G core (eth_mac_sys_10g)
+
+`rtl/eth_mac_sys_10g.v` has its own, smaller map in the same 256-byte
+space. Offsets it shares with the 1G core keep their meaning; everything else
+reads 0. CAPS `[9]` = 1 identifies it. There is no MDIO or IRQ.
+
+| Offset | Name | Access | Description |
+|-------:|------|--------|-------------|
+| `0x00` | VERSION | RO | As the 1G core |
+| `0x04` | CTRL | RW | `[0]` tx_en `[1]` rx_en `[2]` promisc `[6]` jumbo_en `[7]` tx_csum_off `[8]` passthrough (every address, bad frames delivered with tuser) `[9]` rx_csum_off. tx_en / rx_en act between frames; `[7]` / `[9]` only with the offload built (see below). |
+| `0x08` | STATUS | RO | `[0]` PCS block lock `[1]` PCS high BER `[2]` TX FIFO not empty `[3]` local fault `[4]` remote fault (link fault, see below) `[5]` TX paused by a received PAUSE frame |
+| `0x0C` / `0x10` | MAC_LO / MAC_HI | RW | Station address, as the 1G core |
+| `0x3C` | SCRATCH | RW | |
+| `0x40` | IP_ADDR | RW | IPv4 address for a board-level L3 stack (`cfg_ip_addr`), as the 1G core; reset value `IP_ADDR_AT_RESET` (default 192.168.137.200) |
+| `0x44` / `0x48` | MCAST_LO / MCAST_HI | RW | Multicast hash table, `MCAST_HASH_FILTER=1` only (same hash as the 1G core); without it every multicast frame is accepted |
+| `0x80` | RX_ERR_CSUM | RO/WC | Frames failed for a wrong IPv4 header or L4 checksum with no other error (`RX_CSUM_OFFLOAD=1`, CTRL[9]) |
+| `0x84` | PAUSE_CTRL | RW | As the 1G core: `[0]` tx_send (W1S) `[1]` rx_en `[2]` auto_en; RO `[3]` auto_active `[4]` auto_cfg_err `[5]` tx_pending |
+| `0x88` | PAUSE_QUANTA | RW | `[15:0]` quanta of the PAUSE frames sent |
+| `0x8C` / `0x90` | PAUSE_RX_CNT / PAUSE_TX_CNT | RO/WC | Valid PAUSE frames received / PAUSE frames sent; saturating, a write to either clears both |
+| `0x98` | CAPS | RO | `[0]` mcast_hash `[1]` tx_csum `[2]` rx_csum `[3]` = 1 (automatic PAUSE) `[8:4]` RX FIFO size, log2 bytes `[9]` = 1 `[31:16]` MAX_FRAME_JUMBO |
+| `0x9C` / `0xA0` | PAUSE_XOFF / PAUSE_XON | RW | `[19:0]` automatic PAUSE levels, RX FIFO bytes; reset half and a quarter of the FIFO |
+| `0xA4` | PAUSE_REFRESH | RW | `[15:0]` XOFF repeat interval, quanta (0: half of PAUSE_QUANTA, at least 1) |
+| `0xA8` | LOCAL_FAULTS | RO/WC | Times a local fault was reported (STATUS `[3]` set) |
+| `0xAC` | REMOTE_FAULTS | RO/WC | Times a remote fault was reported (STATUS `[4]` set) |
+| `0xB0` / `0xB4` | TX_FRAMES | RO/WC | Frames sent with a good FCS (64-bit) |
+| `0xB8` / `0xBC` | TX_BYTES | RO/WC | Their bytes, padding and FCS included (64-bit) |
+| `0xC0` / `0xC4` | RX_FRAMES | RO/WC | Good frames received, before the filter and the FIFO (64-bit) |
+| `0xC8` / `0xCC` | RX_BYTES | RO/WC | Their bytes, FCS included (64-bit) |
+| `0xD0` | RX_ERR_FCS | RO/WC | |
+| `0xD4` | RX_ERR_CTL | RO/WC | Control character in the frame or bad SFD |
+| `0xD8` | RX_ERR_OVERSIZE | RO/WC | Over 1518 (1522 tagged), or MAX_FRAME_JUMBO with jumbo_en |
+| `0xDC` | RX_ERR_UNDERSIZE | RO/WC | Under 64 bytes |
+| `0xE0` / `0xE4` | RX_BCAST / RX_MCAST | RO/WC | Good broadcast / multicast frames |
+| `0xE8` | RX_DROP | RO/WC | Frames lost because the RX FIFO was full |
+| `0xEC` | RX_DISCARD | RO/WC | Frames dropped on purpose: filter, RX disabled, or bad without passthrough |
+| `0xF0` | TX_UNDERRUN | RO/WC | Cannot happen with the store-and-forward TX FIFO; kept as a check |
+| `0xF4` | TX_DROP | RO/WC | Frames too long for the TX FIFO (or, with `TX_CSUM_OFFLOAD=1`, for the checksum inserter's buffer of the same size), or thrown away while a transceiver reset held the TX path |
+| `0xF8` | TX_ERR | RO/WC | Frames sent with a bad FCS on purpose (`s_axis_tuser`) |
+| `0xFC` | LOCK_LOSS | RO/WC | Times PCS block lock was lost |
+
+A write of any value clears the counter it addresses. For the 64-bit
+counters, reading the low word latches the high word; read the high word
+next.
+
+A transceiver reset (`xgmii_tx_rst_n` or `xgmii_rx_rst_n`) resets that
+direction's FIFO on both sides and loses the frames in it; the registers
+and counters keep their values. While the TX side is held in reset,
+`s_axis` beats are taken and thrown away (each frame counts in TX_DROP).
+On RX, a beat already waiting on `m_axis` stays stable until it transfers.
+If a frame remains open, the MAC closes it with an extra beat carrying
+`tlast` and `tuser`.
+
+Link fault (IEEE 802.3 clause 46, `rtl/eth_rs_10g.v`): four local or remote
+fault sequences of one type on the received XGMII, each fewer than 128
+columns after the one before, report that fault in STATUS. Sequences of the
+other type keep it reported (four of them in a row change it to that type);
+it clears after 128 columns with no fault sequence at all. The PCS sends
+local fault sequences while it has no block lock, so a dark or cut fibre
+shows as a local fault, and the far end, which then receives remote fault
+sequences, as a remote fault. With a local fault, idle time on the
+transmitted XGMII carries remote fault sequences instead. With either fault,
+the TX MAC finishes the frame it is sending and starts no new one: frames
+wait in the TX FIFO and `s_axis` is held off (no frame is dropped), until
+the fault clears.
+
+Checksum offload (parameters `TX_CSUM_OFFLOAD` and `RX_CSUM_OFFLOAD`,
+default 0; CAPS `[1]` / `[2]` tell software which were built) has the 1G
+core's scope and rules ([checksum offload scope](#0x04---ctrl)), with these
+differences:
+
+- TX (`rtl/tx_csum_off64.v`, CTRL[7], taken at each frame's first beat):
+  the inserter stores each frame before it sends it on, in a buffer as large
+  as the TX FIFO (`2**TX_FIFO_ADDR_WIDTH` words), so a frame waits there for
+  about its own length; at the same rate in and out it does not slow the
+  stream. A frame too long for the buffer is dropped (TX_DROP). A
+  transceiver TX reset throws frames away as they leave the inserter, so a
+  frame it still holds when the reset ends is sent, whole.
+- RX (`rtl/csum_calc64.v`, CTRL[9], taken at each frame's first beat): a
+  frame whose IPv4 header checksum or L4 checksum is wrong is a bad frame,
+  treated like one with a bad FCS: dropped (RX_DISCARD), or delivered with
+  `m_axis_tuser` under passthrough. It counts in RX_ERR_CSUM when it has no
+  MAC error (a frame with a bad FCS counts in RX_ERR_FCS only) and still
+  counts in RX_FRAMES. The check delays the received stream by 7
+  `xgmii_rx_clk` cycles.
+- IPv4 options are not walked: the L4 checksum is left alone (TX) or not
+  checked (RX) when any option byte is 0x83 or 0x89 (loose or strict source
+  route), so every source route is covered, and an unwalkable option list
+  without those bytes is still summed. The IPv4 header checksum is handled
+  whatever the options.
+
+PAUSE (`rtl/eth_pause_10g.v`) works as on the 1G core (PAUSE_CTRL and the
+automatic PAUSE rules above), with these differences:
+
+- A received PAUSE frame is recognized at the RX MAC's output, ahead of the
+  address filter and the RX FIFO: destination `01:80:C2:00:00:01`, EtherType
+  `0x8808`, opcode `0x0001`, and a good frame (good FCS, at least 64 bytes,
+  no control or error character). It is also delivered on `m_axis` when the
+  filter accepts it, as on the 1G core (a multicast frame: with
+  `MCAST_HASH_FILTER=1` and its hash bit clear it is dropped and counted in
+  RX_DISCARD).
+- One quantum is 512 bit times, exactly 8 XGMII words, so the pause timer
+  counts 8 transmit clock enables per quantum, with no rounding. With
+  `rx_en`, data frames that have not started are held as soon as the frame
+  is recognized; the frames already committed to the TX MAC (the one on the
+  line and one whose first beat was already offered to it) finish, and the
+  countdown starts when the last of them has sent its terminate, so no data
+  frame starts for the full pause_time after it. A quanta of 0 cancels the
+  pause at once. In simulation (`sys_pause_rx`), the gap on the line from
+  that terminate to the next start was 8 * pause_time words plus at most 4.
+- Our own PAUSE frames (tx_send and automatic) go to the TX MAC ahead of
+  data frames that have not started, are not held by a received pause or by
+  `CTRL[0]`, and are counted in TX_FRAMES and TX_BYTES (64 bytes each). A
+  link fault holds them like data frames.
+- The automatic PAUSE level is the RX FIFO's write-side count in bytes (8
+  per word), including the frame being written. PAUSE_XOFF may be at most
+  the FIFO size minus 8. The refresh interval counts quanta of transmit
+  clock enables from the moment an automatic XOFF left the generator.
+- Headroom: after the level reaches XOFF, the rest of the frame being
+  received, our frame already going out (the XOFF waits for it), the PAUSE
+  frame, the partner's reaction (802.3 allows a 10 Gb/s partner 60 quanta,
+  3840 bytes) and the partner's frame already started can still arrive:
+  about `H = 3 * (F + 24) + 3840 + 200` bytes, `F` the largest frame with
+  its FCS. Loss-free when `PAUSE_XOFF + H` is at most the FIFO size: with
+  the default 16 KB RX FIFO and standard frames, PAUSE_XOFF up to about
+  7600; for 9018-byte frames a 64 KB FIFO (`RX_FIFO_ADDR_WIDTH=13`).
+- `xgmii_rx_clk` to `xgmii_tx_clk` carries the received pause_time as a
+  multi-bit value: when the two clocks are unrelated, bound that path
+  (`set_max_delay -datapath_only` under a TX clock period) instead of
+  cutting it, as `fpga/zcu106/constraints/zcu106_10g.xdc` does.
 
 ## Arty UDP Demo Sideband Ports
 

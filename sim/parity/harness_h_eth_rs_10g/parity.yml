@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Leonardo Capossio - bard0 design
+# translateHDL parity manifest: cocotb harness sim/cocotb/hdl/h_eth_rs_10g.v
+# (golden) vs h_eth_rs_10g.vhd, flattened with eth_rs_10g.
+# Run (needs ghdl + yosys): python <translateHDL>/scripts/parity.py sim/parity/harness_h_eth_rs_10g/parity.yml --strict
+#
+# The harness runs both sides of eth_rs_10g on one clock and reset for the
+# eth_rs_10g suite. eth_rs_10g is proven on its own in sim/parity/eth_rs_10g;
+# this proof covers the harness wiring. No parameters.
+version: 1
+name: harness_h_eth_rs_10g_parity
+description: h_eth_rs_10g cocotb harness, Verilog golden vs VHDL (flattened)
+
+golden:
+  language: verilog
+  top: h_eth_rs_10g
+  sources:
+    - ../../../rtl/eth_rs_10g.v
+    - ../../cocotb/hdl/h_eth_rs_10g.v
+
+candidate:
+  language: vhdl
+  std: "93"
+  top: h_eth_rs_10g
+  sources:
+    - ../../../rtl/vhdl/eth_rs_10g.vhd
+    - ../../cocotb/hdl/h_eth_rs_10g.vhd
+
+interface:
+  top: h_eth_rs_10g
+
+formal:
+  enabled: true
+  engine: yosys
+  induct_depth: 20
+  modules:
+    - name: h_eth_rs_10g
+      param_sets:
+        - {}
+
+synth:
+  enabled: true
+  tolerance_pct: 10.0
+  param_sets:
+    - {}
