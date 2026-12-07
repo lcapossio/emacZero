@@ -540,6 +540,38 @@ own IP address and a switch link. The final hardware test is simultaneous
 bidirectional traffic on all four ports with peer capacity for 4 Gb/s in
 each direction. Record loss, payload rate and SGMII errors per port.
 
+### Four-port Layer 2 switch
+
+Build the learning-switch image from the repository root.
+
+```bash
+vivado -mode batch -source fpga/zcu106/scripts/build_zcu106_opsero_sgmii_4port.tcl -tclargs switch
+python fpga/zcu106/scripts/opsero_sgmii_status.py --fmc-port 0 --learning-switch --expect switch
+```
+
+The image forwards standard-size Ethernet frames between four 1 Gb/s
+full-duplex ports in one forwarding domain. It preserves 802.1Q and 802.1ad
+tags up to 1522 wire bytes. It learns source MAC addresses,
+ages entries after 300 seconds, and floods group traffic and unknown
+destinations to eligible ports. Link-local bridge control addresses are
+filtered. Four packet slots per ingress hold validated frames. Egress
+arbitration is round-robin over the eligible ingress heads. A congested
+egress can delay the other traffic behind that ingress head. If the ingress
+queue fills, the switch drops whole incoming frames and increments its
+drop counter. Use it in a loop-free topology.
+
+DIP0 still runs the cable-free PHY test, with all four ports excluded from
+forwarding in that mode. Stop traffic before reading the JTAG diagnostics.
+The drop counter counts discarded frames presented to the switching fabric.
+The transmit counter exposes the low 23 bits of completed transfers into
+that port's MAC.
+
+Vivado 2025.2 routed the switch with setup, hold, and pulse-width slack of
++2.815 ns, +0.010 ns, and +0.543 ns and zero routing or DRC errors. The
+Opsero simulation suite checks four-way frame forwarding, sequence and
+payload integrity, FCS, interframe gaps, and PHY-loopback isolation.
+Board traffic and aggregate throughput measurements are pending.
+
 ## Opsero Ethernet FMC (RGMII)
 
 This target implements port 0 of the **OP031-1V8** or **OP041-1V8** on HPC0

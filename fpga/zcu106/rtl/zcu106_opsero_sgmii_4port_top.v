@@ -3,7 +3,9 @@
 //
 // ZCU106 HPC0 and the four-port OP080. DIP0 selects PHY loopback on all ports.
 
-module zcu106_opsero_sgmii_4port_top (
+module zcu106_opsero_sgmii_4port_top #(
+    parameter SWITCH_MODE = 0
+) (
     input  wire       USER_SI570_SYSCLK_P, USER_SI570_SYSCLK_N,
     input  wire       CPU_RESET, DIP_LOOP,
     input  wire       FMC_REFCLK_P, FMC_REFCLK_N,
@@ -120,12 +122,37 @@ module zcu106_opsero_sgmii_4port_top (
     wire [3:0] traffic_ready, lane_fault;
     wire [511:0] phy_probes;
     wire [639:0] link_probes;
+    wire [3:0] switch_up, mac_reset_n;
+    wire [31:0] switch_rx_data, switch_tx_data;
+    wire [3:0] switch_rx_valid, switch_rx_sof, switch_rx_last, switch_rx_error;
+    wire [3:0] switch_tx_valid, switch_tx_last, switch_tx_ready;
+    wire [127:0] switch_rx_drops, switch_tx_frames;
     genvar port;
     generate
+        if (SWITCH_MODE) begin : gen_switch
+            (* ASYNC_REG = "TRUE" *) reg [2:0] reset_sync;
+            always @(posedge clk_gmii or posedge board_reset)
+                if (board_reset) reset_sync <= 0;
+                else reset_sync <= {reset_sync[1:0], 1'b1};
+
+            fmc_sgmii_switch u_switch (
+                .clk(clk_gmii), .rst_n(reset_sync[2]), .port_up(switch_up), .mac_reset_n(mac_reset_n),
+                .rx_data(switch_rx_data), .rx_valid(switch_rx_valid), .rx_sof(switch_rx_sof),
+                .rx_last(switch_rx_last), .rx_error(switch_rx_error), .rx_drops(switch_rx_drops),
+                .tx_data(switch_tx_data), .tx_valid(switch_tx_valid), .tx_last(switch_tx_last),
+                .tx_ready(switch_tx_ready), .tx_frames(switch_tx_frames)
+            );
+        end else begin : gen_endpoints
+            assign switch_tx_data = 0;
+            assign switch_tx_valid = 0;
+            assign switch_tx_last = 0;
+            assign switch_rx_drops = 0;
+            assign switch_tx_frames = 0;
+        end
         for (port = 0; port < 4; port = port + 1) begin : gen_lane
             localparam [47:0] PORT_MAC = 48'h02_00_00_00_00_01 + port;
             localparam [31:0] PORT_IP = 32'hc0_a8_89_c8 + port;
-            fmc_sgmii_mac_lane #(.MAC_ADDR(PORT_MAC), .IP_ADDR(PORT_IP)) u_lane (
+            fmc_sgmii_mac_lane #(.MAC_ADDR(PORT_MAC), .IP_ADDR(PORT_IP), .SWITCH_PORT(SWITCH_MODE)) u_lane (
                 .clk(clk_gmii), .board_reset(board_reset), .phy_configured(phy_configured[port]),
                 .phy_loop_mode(phy_loop_mode[port]), .copper_ready(copper_ready[port]),
                 .pcs_resetdone(pcs_resetdone[port]), .pcs_clk_en(pcs_clk_en[port]),
@@ -135,7 +162,14 @@ module zcu106_opsero_sgmii_4port_top (
                 .pcs_tx_en(pcs_tx_en[port]), .pcs_tx_er(pcs_tx_er[port]),
                 .pcs_an_enable(pcs_an_enable[port]), .pcs_an_restart(pcs_an_restart[port]),
                 .pcs_signal_detect(pcs_signal_detect[port]), .traffic_ready(traffic_ready[port]),
-                .lane_fault(lane_fault[port]), .link_probe(link_probes[160*port +: 160])
+                .lane_fault(lane_fault[port]), .link_probe(link_probes[160*port +: 160]),
+                .switch_up(switch_up[port]), .mac_reset_n(mac_reset_n[port]),
+                .switch_tx_data(switch_tx_data[8*port +: 8]), .switch_tx_valid(switch_tx_valid[port]),
+                .switch_tx_last(switch_tx_last[port]), .switch_tx_ready(switch_tx_ready[port]),
+                .switch_rx_data(switch_rx_data[8*port +: 8]), .switch_rx_valid(switch_rx_valid[port]),
+                .switch_rx_sof(switch_rx_sof[port]), .switch_rx_last(switch_rx_last[port]),
+                .switch_rx_error(switch_rx_error[port]), .switch_rx_drops(switch_rx_drops[32*port +: 32]),
+                .switch_tx_count(switch_tx_frames[32*port +: 23])
             );
             assign phy_probes[128*port +: 128] = {
                 16'h1462, phy_last_read[16*port +: 16], phy_status[16*port +: 16],

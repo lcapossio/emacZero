@@ -87,6 +87,24 @@ class TestFourPortProbe(unittest.TestCase):
         self.assertEqual([call.args[3] for call in probe.call_args_list], [0x1462, 0x1463])
         mac.assert_not_called()
 
+    def test_learning_switch_decodes_selected_port_counters(self):
+        phy_eio = Mock(in_w=512, out_w=1)
+        phy_eio.read_inputs.return_value = ((0x1462 << 112) | 0xc6) << 256
+        link_eio = Mock(in_w=640, out_w=1)
+        link_eio.read_inputs.return_value = (
+            (0x1473 << 144) | (0x259 << 121) | (1 << 116) | (9 << 48)
+        ) << 320
+        args = ["status", "--fmc-port", "2", "--learning-switch", "--expect", "switch"]
+        with (patch.object(sys, "argv", args),
+              patch.object(status, "EioController", side_effect=[phy_eio, link_eio]),
+              contextlib.redirect_stdout(io.StringIO()) as stdout):
+            self.assertEqual(status.main(), 0)
+
+        link = json.loads(stdout.getvalue())["link"]
+        self.assertEqual(link["switch_rx_drops"], 9)
+        self.assertEqual(link["switch_tx_frames_low"], 0x259)
+        self.assertNotIn("blast_frames", link)
+
 
 if __name__ == "__main__":
     unittest.main()

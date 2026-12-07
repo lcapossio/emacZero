@@ -78,6 +78,8 @@ def main():
     parser.add_argument("--interface", choices=("sgmii", "rgmii"), default="sgmii")
     parser.add_argument("--fmc-port", type=int, choices=range(4),
                         help="select a lane in the four-port SGMII image")
+    parser.add_argument("--learning-switch", action="store_true",
+                        help="decode the learning-switch image's per-port counters")
     parser.add_argument("--phy-only", action="store_true", help="read USER2 without touching the MAC")
     parser.add_argument("--mac", action="store_true", help="include the emacZero counters")
     parser.add_argument("--clear-mac", action="store_true", help="clear MAC counters before reading them")
@@ -85,9 +87,13 @@ def main():
     args = parser.parse_args()
 
     four_port = args.fmc_port is not None
+    if args.learning_switch and not four_port:
+        parser.error("--learning-switch requires --fmc-port")
     if four_port and args.interface != "sgmii":
         parser.error("--fmc-port requires the four-port SGMII image")
     if four_port and (args.mac or args.clear_mac):
+        if args.learning_switch:
+            parser.error("Read the switch counters with --learning-switch and --fmc-port")
         parser.error("Use the lane's UDP statistics for the four-port image")
     if args.phy_only and (args.mac or args.clear_mac or args.expect):
         parser.error("--phy-only cannot be combined with a MAC request or --expect")
@@ -112,6 +118,10 @@ def main():
             link_fields = LINK_FIELDS if sgmii else RGMII_LINK_FIELDS
             if four_port:
                 link_fields += (("address_fault", 120, 1),)
+            if args.learning_switch:
+                link_marker = 0x1473
+                link_fields = tuple(field for field in link_fields if field[0] != "blast_frames")
+                link_fields += (("switch_rx_drops", 48, 32), ("switch_tx_frames_low", 121, 23))
             link = retry(read_probe, args, 3, 160, link_marker, link_fields,
                          ~0x007c if sgmii else -1)
             status["link"] = link

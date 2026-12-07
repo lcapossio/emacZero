@@ -5,7 +5,8 @@
 
 module fmc_sgmii_mac_lane #(
     parameter [47:0] MAC_ADDR = 48'h02_00_00_00_00_01,
-    parameter [31:0] IP_ADDR = 32'hc0_a8_89_c8
+    parameter [31:0] IP_ADDR = 32'hc0_a8_89_c8,
+    parameter SWITCH_PORT = 0
 ) (
     input  wire         clk,
     input  wire         board_reset,
@@ -18,7 +19,15 @@ module fmc_sgmii_mac_lane #(
     output wire         pcs_tx_en, pcs_tx_er,
     output wire         pcs_an_enable, pcs_an_restart, pcs_signal_detect,
     output wire         traffic_ready, lane_fault,
-    output wire [159:0] link_probe
+    output wire [159:0] link_probe,
+    output wire switch_up, mac_reset_n,
+    input  wire [7:0] switch_tx_data,
+    input  wire switch_tx_valid, switch_tx_last,
+    output wire switch_tx_ready,
+    output wire [7:0] switch_rx_data,
+    output wire switch_rx_valid, switch_rx_sof, switch_rx_last, switch_rx_error,
+    input  wire [31:0] switch_rx_drops,
+    input  wire [22:0] switch_tx_count
 );
     wire reset_request = board_reset || !phy_configured || !pcs_resetdone;
     (* ASYNC_REG = "TRUE" *) reg [2:0] reset_sync;
@@ -26,6 +35,7 @@ module fmc_sgmii_mac_lane #(
         if (reset_request) reset_sync <= 0;
         else reset_sync <= {reset_sync[1:0], 1'b1};
     wire rst_n = reset_sync[2];
+    assign mac_reset_n = rst_n;
 
     (* ASYNC_REG = "TRUE" *) reg [2:0] phy_meta, phy_sync;
     always @(posedge clk) begin
@@ -33,6 +43,7 @@ module fmc_sgmii_mac_lane #(
         phy_sync <= phy_meta;
     end
     wire loop_mode = phy_sync[1];
+    assign switch_up = traffic_ready && !loop_mode;
     assign pcs_signal_detect = phy_sync[2];
     assign pcs_an_enable = !loop_mode;
 
@@ -49,9 +60,10 @@ module fmc_sgmii_mac_lane #(
     reg [1:0] address_step;
     reg aw_pending, w_pending, address_ready, address_fault;
     wire [7:0] awaddr = address_step == 0 ? 8'h0c :
-                        address_step == 1 ? 8'h10 : 8'h40;
+                        address_step == 1 ? 8'h10 : (SWITCH_PORT ? 8'h04 : 8'h40);
     wire [31:0] wdata = address_step == 0 ? MAC_ADDR[31:0] :
-                        address_step == 1 ? {16'd0, MAC_ADDR[47:32]} : IP_ADDR;
+                        address_step == 1 ? {16'd0, MAC_ADDR[47:32]} :
+                        (SWITCH_PORT ? 32'h27 : IP_ADDR);
     wire awready, wready, bvalid;
     wire [1:0] bresp;
     always @(posedge clk or negedge rst_n) begin
@@ -92,7 +104,7 @@ module fmc_sgmii_mac_lane #(
 
     wire loop_done, loop_failed;
     wire [31:0] loop_frames, blast_frames;
-    zcu106_eth_demo #(.OUR_MAC(MAC_ADDR), .ENABLE_LOOP_TEST(1)) u_demo (
+    zcu106_eth_demo #(.OUR_MAC(MAC_ADDR), .ENABLE_LOOP_TEST(1), .RAW_FRAME_PORT(SWITCH_PORT)) u_demo (
         .clk(clk), .rst_n(rst_n),
         .gmii_txd(mac_txd), .gmii_tx_en(mac_tx_en), .gmii_tx_er(mac_tx_er),
         .gmii_rxd(pcs_rxd), .gmii_rx_dv(enable_rx && pcs_rx_dv),
@@ -106,7 +118,10 @@ module fmc_sgmii_mac_lane #(
         .loop_mode(loop_mode), .loop_start(traffic_ready),
         .loop_done(loop_done), .loop_failed(loop_failed), .loop_frames(loop_frames),
         .clk_125_90(1'b0), .rgmii_rxd(4'd0), .rgmii_rx_ctl(1'b0), .rgmii_rxc(1'b0),
-        .rgmii_txd(), .rgmii_tx_ctl(), .rgmii_txc()
+        .rgmii_txd(), .rgmii_tx_ctl(), .rgmii_txc(),
+        .raw_tx_data(switch_tx_data), .raw_tx_valid(switch_tx_valid), .raw_tx_last(switch_tx_last),
+        .raw_tx_ready(switch_tx_ready), .raw_rx_data(switch_rx_data), .raw_rx_valid(switch_rx_valid),
+        .raw_rx_sof(switch_rx_sof), .raw_rx_last(switch_rx_last), .raw_rx_error(switch_rx_error)
     );
 
     reg [31:0] rx_error_cycles;
@@ -115,7 +130,9 @@ module fmc_sgmii_mac_lane #(
         else if (enable_rx && pcs_rx_er) rx_error_cycles <= rx_error_cycles + 1'b1;
 
     assign lane_fault = address_fault || ce_fault || loop_failed;
-    assign link_probe = {16'h1463, 23'd0, address_fault, loop_failed, loop_done,
+    assign link_probe = {SWITCH_PORT ? 16'h1473 : 16'h1463, SWITCH_PORT ? switch_tx_count : 23'd0,
+                         address_fault, loop_failed, loop_done,
                          ce_fault, traffic_ready, pcs_isolate, pcs_clk_en, loop_mode,
-                         rst_n, loop_frames, blast_frames, rx_error_cycles, pcs_status};
+                         rst_n, loop_frames, SWITCH_PORT ? switch_rx_drops : blast_frames,
+                         rx_error_cycles, pcs_status};
 endmodule

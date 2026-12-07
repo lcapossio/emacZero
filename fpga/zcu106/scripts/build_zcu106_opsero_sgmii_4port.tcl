@@ -3,11 +3,20 @@
 #
 # From the repository root:
 # vivado -mode batch -source fpga/zcu106/scripts/build_zcu106_opsero_sgmii_4port.tcl
+# Append -tclargs switch for the transparent Layer 2 switch image.
 
 set_param general.maxThreads 2
 set part xczu7ev-ffvc1156-2-e
 set top zcu106_opsero_sgmii_4port_top
-set outdir [file normalize build_zcu106_opsero_sgmii_4port/[clock format [clock seconds] -format %Y%m%d_%H%M%S]_[pid]]
+if {$argc != 0 && $argv ne {switch}} {error "Expected zero arguments or 'switch'"}
+set switch_mode [expr {$argv eq {switch}}]
+set image $top
+set output_root build_zcu106_opsero_sgmii_4port
+if {$switch_mode} {
+    append image _switch
+    append output_root _switch
+}
+set outdir [file normalize $output_root/[clock format [clock seconds] -format %Y%m%d_%H%M%S]_[pid]]
 if {![file exists fcapz/rtl/fcapz_eio_xilinxus.v]} {
     error "Initialize the fcapz submodule with git submodule update --init -- fcapz"
 }
@@ -63,6 +72,7 @@ read_verilog [list \
     fpga/zcu106/rtl/fmc_sgmii_link_gate.v \
     fpga/zcu106/rtl/fmc_sgmii_loop_test.v \
     fpga/zcu106/rtl/fmc_sgmii_mac_lane.v \
+    fpga/zcu106/rtl/fmc_sgmii_switch.v \
     fpga/zcu106/rtl/zcu106_eth_demo.v \
     fpga/zcu106/rtl/zcu106_opsero_sgmii_4port_top.v \
     fcapz/rtl/jtag_tap/jtag_tap_xilinx7.v \
@@ -73,7 +83,7 @@ read_verilog [list \
 ]
 read_xdc fpga/zcu106/constraints/opsero_sgmii_common.xdc
 read_xdc fpga/zcu106/constraints/opsero_sgmii_4port.xdc
-synth_design -top $top -part $part -flatten_hierarchy rebuilt
+synth_design -top $top -part $part -flatten_hierarchy rebuilt -generic SWITCH_MODE=$switch_mode
 
 set carrier_clocks [get_clocks -include_generated_clocks sysclk_300]
 set fmc_clocks [get_clocks -include_generated_clocks fmc_refclk]
@@ -139,5 +149,5 @@ report_timing_summary -report_unconstrained -file $outdir/timing.rpt
 report_pulse_width -warn_on_violation -file $outdir/pulse_width.rpt
 source [file join [file dirname [info script]] opsero_timing_signoff.tcl]
 require_opsero_timing $outdir/timing.rpt
-write_bitstream -force $outdir/$top.bit
-puts "Bitstream: $outdir/$top.bit"
+write_bitstream -force $outdir/$image.bit
+puts "Bitstream: $outdir/$image.bit"

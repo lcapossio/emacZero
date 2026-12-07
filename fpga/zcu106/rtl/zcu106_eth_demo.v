@@ -33,7 +33,8 @@ module zcu106_eth_demo #(
     // `iperf -u -s` time to start; 0 starts at once.
     parameter [31:0] BLAST_START_DELAY = 32'd125_000_000,
     parameter ENABLE_LOOP_TEST = 0,
-    parameter PHY_INTERFACE = "GMII"
+    parameter PHY_INTERFACE = "GMII",
+    parameter RAW_FRAME_PORT = 0
 ) (
     input  wire       clk,            // 125 MHz
     input  wire       rst_n,
@@ -85,7 +86,13 @@ module zcu106_eth_demo #(
     input  wire [3:0]  rgmii_rxd,
     input  wire        rgmii_rx_ctl, rgmii_rxc,
     output wire [3:0]  rgmii_txd,
-    output wire        rgmii_tx_ctl, rgmii_txc
+    output wire        rgmii_tx_ctl, rgmii_txc,
+
+    input  wire [7:0]  raw_tx_data,
+    input  wire        raw_tx_valid, raw_tx_last,
+    output wire        raw_tx_ready,
+    output wire [7:0]  raw_rx_data,
+    output wire        raw_rx_valid, raw_rx_sof, raw_rx_last, raw_rx_error
 );
 
     // =========================================================================
@@ -106,11 +113,24 @@ module zcu106_eth_demo #(
 
     wire [7:0]  mac_tx_tdata;
     wire        mac_tx_tvalid, mac_tx_tready, mac_tx_tlast;
+    wire [7:0]  demo_tx_tdata;
+    wire        demo_tx_tvalid, demo_tx_tlast;
     wire [7:0]  mac_rx_tdata;
     wire        mac_rx_tvalid, mac_rx_tlast, mac_rx_terror, mac_rx_tsof;
     wire [7:0]  loop_tx_data;
-    wire        loop_tx_valid, loop_tx_ready, loop_tx_last;
+    wire        loop_tx_valid, loop_tx_ready, loop_tx_last, demo_loop_ready;
     wire        loop_owns_tx = ENABLE_LOOP_TEST ? loop_mode : 1'b0;
+    wire        raw_mode = RAW_FRAME_PORT && !loop_owns_tx;
+    assign mac_tx_tdata = RAW_FRAME_PORT ? (raw_mode ? raw_tx_data : loop_tx_data) : demo_tx_tdata;
+    assign mac_tx_tvalid = RAW_FRAME_PORT ? (raw_mode ? raw_tx_valid : loop_tx_valid) : demo_tx_tvalid;
+    assign mac_tx_tlast = RAW_FRAME_PORT ? (raw_mode ? raw_tx_last : loop_tx_last) : demo_tx_tlast;
+    assign loop_tx_ready = RAW_FRAME_PORT ? (!raw_mode && mac_tx_tready) : demo_loop_ready;
+    assign raw_tx_ready = raw_mode && mac_tx_tready;
+    assign raw_rx_data = mac_rx_tdata;
+    assign raw_rx_valid = raw_mode && mac_rx_tvalid;
+    assign raw_rx_sof = mac_rx_tsof;
+    assign raw_rx_last = mac_rx_tlast;
+    assign raw_rx_error = mac_rx_terror;
 
     generate
         if (ENABLE_LOOP_TEST) begin : gen_loop
@@ -145,7 +165,7 @@ module zcu106_eth_demo #(
         .arp_tx_active (loop_owns_tx),
         .seq_tdata     (loop_tx_data),
         .seq_tvalid    (loop_tx_valid),
-        .seq_tready    (loop_tx_ready),
+        .seq_tready    (demo_loop_ready),
         .seq_tlast     (loop_tx_last),
         .arp_tdata     (arp_tx_tdata),
         .arp_tvalid    (arp_tx_tvalid),
@@ -167,10 +187,10 @@ module zcu106_eth_demo #(
         .blast_tvalid  (blast_tx_tvalid),
         .blast_tready  (blast_tx_tready),
         .blast_tlast   (blast_tx_tlast),
-        .m_axis_tdata  (mac_tx_tdata),
-        .m_axis_tvalid (mac_tx_tvalid),
-        .m_axis_tready (mac_tx_tready),
-        .m_axis_tlast  (mac_tx_tlast)
+        .m_axis_tdata  (demo_tx_tdata),
+        .m_axis_tvalid (demo_tx_tvalid),
+        .m_axis_tready (!RAW_FRAME_PORT && mac_tx_tready),
+        .m_axis_tlast  (demo_tx_tlast)
     );
 
     // =========================================================================
@@ -179,7 +199,7 @@ module zcu106_eth_demo #(
     eth_mac_sys #(
         .PHY_INTERFACE (PHY_INTERFACE),
         .RGMII_SPEEDS  ("1G_ONLY"),
-        .MAX_FRAME     (9018),         // jumbo-capable (the old default)
+        .MAX_FRAME     (RAW_FRAME_PORT ? 1522 : 9018),
         .CLK_FREQ_HZ   (125_000_000),
         .TXRX_EN_AT_RESET(1)           // TX/RX run from reset (the old default)
     ) u_mac_sys (
