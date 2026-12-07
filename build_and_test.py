@@ -633,6 +633,14 @@ OPSERO_TESTS = [
         "iverilog_args": f"{OPSERO_DATAPATH_ARGS} -s tb_fmc_sgmii_datapath",
     },
     {
+        "name": "OPSERO-SGMII-4PORT-DATAPATH",
+        "srcs": OPSERO_DATAPATH_SRCS + ["fpga/zcu106/rtl/fmc_sgmii_link_gate.v",
+                                      "fpga/zcu106/rtl/fmc_sgmii_mac_lane.v",
+                                      "sim/tb/tb_fmc_sgmii_4port_datapath.v"],
+        "out": "sim/tb_fmc_sgmii_4port_datapath.vvp",
+        "iverilog_args": f"{OPSERO_DATAPATH_ARGS} -s tb_fmc_sgmii_4port_datapath",
+    },
+    {
         "name": "OPSERO-RGMII-DATAPATH",
         "srcs": OPSERO_DATAPATH_SRCS + ["sim/tb/tb_fmc_rgmii_datapath.v"],
         "out": "sim/tb_fmc_rgmii_datapath.vvp",

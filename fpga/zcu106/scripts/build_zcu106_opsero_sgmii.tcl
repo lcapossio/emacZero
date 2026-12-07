@@ -70,6 +70,7 @@ read_verilog [list \
     fcapz/rtl/fcapz_ejtagaxi_xilinx7.v \
     fcapz/rtl/fcapz_ejtagaxi_xilinxus.v \
 ]
+read_xdc fpga/zcu106/constraints/opsero_sgmii_common.xdc
 read_xdc fpga/zcu106/constraints/opsero_sgmii.xdc
 synth_design -top $top -part $part -flatten_hierarchy rebuilt
 
