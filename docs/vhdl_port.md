@@ -88,7 +88,9 @@ encoder's and decoder's control code tables; flop counts match.
 (48 and 32 bits do not fit a VHDL integer). The system manifest uses their
 default values. L2 passed for `h_eth_rs_10g`, `h_eth_mac_10g_tx_loop`, and
 `h_eth_mac_10g_loop`. The flattened `h_eth_mac_sys_10g_loop` proof remains
-open. Both open flattened manifests run in strict parity CI.
+open. CI runs the remaining layers of both manifests with `--strict` and
+labels their L2 obligations open. Run them directly or enable `full_l2` on
+a manual parity workflow run to attempt the full proofs.
 
 The 2026-12-02 runs used source revision `7653f14`, translateHDL `be0ba18`,
 GHDL 4.1.0, and YoWASP Yosys `0.63.0.0.post1107`. They ran one job at a
@@ -99,8 +101,9 @@ an eight-minute cap per run.
 - `tx_csum_off64` closed all five L2 cases, including the initial-state
   checks. For BUF_ADDR_WIDTH 3 the local proof paired Verilog `meta_mem[0]`
   with VHDL `meta_mem` as the same single-entry state. That alignment is
-  local to the proof run and still needs to be wired into the stock CI
-  invocation. L4 passed at the default and BUF_ADDR_WIDTH 12, with cell
+  performed by `sim/parity/tx_csum_off64/prove_single_entry.py`, which
+  `run_all.py` invokes alongside the main manifest. L4 passed at the default
+  and BUF_ADDR_WIDTH 12, with cell
   counts within 0.3%.
 - The flattened `eth_mac_sys_10g` proof timed out at TX and RX FIFO address
   widths of 2. A separate full-model check found no counterexample in four
@@ -309,9 +312,13 @@ cannot express them (`rgmii_if` with the real DDR cells of every target,
 exits 1 if anything does not pass.
 
 CI runs every manifest on every push and pull request to `main`
-([.github/workflows/parity.yml](../.github/workflows/parity.yml), one job
-running `run_all.py -j 4`, Ubuntu 24.04's GHDL 4.1). translateHDL and yowasp-yosys are pinned in
-that workflow. Bump them there, and rerun everything when you do.
+([.github/workflows/parity.yml](../.github/workflows/parity.yml)). Three
+hosted shards split the module directories and run two at a time, using
+Ubuntu 24.04's GHDL 4.1. The `parity` check requires all three shards to
+pass. The CI profile is strict for all executed layers. It reports the
+two flattened 10G L2 proofs as open, while the default local invocation
+still attempts them. translateHDL and yowasp-yosys are pinned in the
+workflow.
 
 ## Proof assumptions
 
