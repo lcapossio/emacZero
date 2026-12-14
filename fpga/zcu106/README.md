@@ -540,7 +540,12 @@ edge-aligned TX.
 
 ### RGMII board test
 
-Physical validation is pending. With the carrier powered off, fit the
+Switch-mode traffic is validated on hardware. PHY loopback, link
+recovery after reconnecting P0, and host-to-FPGA traffic at line rate
+are not yet validated.
+[Board results](#rgmii-board-results)
+
+With the carrier powered off, fit the
 1.8 V card on HPC0 and leave P0 uncabled. After power-on confirm **VADJ =
 1.8 V**, set the PL user DIP0 high, and program the RGMII bitstream. Match
 the JTAG cable serial to this carrier and set `target` to its full Vivado
@@ -563,6 +568,36 @@ using `--interface rgmii` with each status command. The UDP commands are
 the same for both cards. Check for zero increases in the FPGA MAC error
 counters. A link drop resets frame state and the MAC counters, so collect
 the post-test counters before disconnecting P0.
+
+### RGMII board results
+
+On 2026-12-13 a Vivado 2025.2 build of this branch was tested on a ZCU106
+with a 1.8 V Opsero RGMII card on HPC0, programmed over JTAG at 10 MHz
+with DIP0 low. Routed signoff reported WNS +0.005 ns, WHS +0.010 ns,
+WPWS +0.437 ns, and all 12 bus-skew constraints met. P0 connected to a
+managed 2.5G switch port with 802.3x flow control off. The host, a
+Windows PC with an Intel I226-V, linked to the switch at 2.5 Gb/s. The
+demo IP CSR (0x40) was rewritten over JTAG to put the FPGA on the
+switch's existing subnet.
+
+| Check | Result |
+|-------|--------|
+| PHY ID and link | 88E1512 (0x0141/0x0DD1), 1 Gb/s full duplex, RX delay calibrated, RXC seen |
+| `--expect switch` status | Pass |
+| Ping | 10/10, under 1 ms |
+| UDP echo, 1024 mixed-size payloads | Pass |
+| Strict duplex, FPGA to host, 5,040,000 × 1472 B | Pass: 957.0 Mb/s payload (100.00% of line rate), 0 lost, 0 gaps, 0 reordered, 0 host NIC errors |
+| Strict duplex, host to FPGA | Not validated (see below) |
+| FPGA MAC RX errors (bad, align, overflow, oversize) | 0 in every run |
+
+The host-to-FPGA direction lost 13% of frames unpaced and 4% at
+`--tx-mbps 954`. In both runs the FPGA MAC RX frame count matched the
+UDP sink count with zero MAC RX errors. The host NIC reported every
+frame sent with zero TX errors. The switch therefore dropped the frames:
+the 2.5 Gb/s host bursts above 1 Gb/s, and with flow control off the
+switch drops the excess at the FPGA port. A valid run needs a host link
+limited to 1 Gb/s, such as a direct cable or a gigabit switch, as the
+[one-port switch test](#one-port-switch-test) specifies.
 
 | PL LED | Signal |
 |--------|--------|
