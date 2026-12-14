@@ -58,11 +58,11 @@ if {$target eq ""} {
 }
 
 if {$jtag_hz ne ""} {
-    set_property PARAM.FREQUENCY $jtag_hz $target
+    set_property PARAM.FREQUENCY $jtag_hz [get_hw_targets $target]
 }
 open_hw_target $target
 if {$jtag_hz ne ""} {
-    set actual_hz [get_property PARAM.FREQUENCY $target]
+    set actual_hz [get_property PARAM.FREQUENCY [get_hw_targets $target]]
     if {![string is double -strict $actual_hz] || !($actual_hz > 0 && $actual_hz <= $jtag_hz)} {
         error "JTAG target $target reports $actual_hz Hz, expected no more than $jtag_hz Hz"
     }
