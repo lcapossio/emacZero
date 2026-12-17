@@ -696,6 +696,95 @@ limited to 1 Gb/s, such as a direct cable or a gigabit switch, as the
 | 6 | Loopback test failed |
 | 7 | PHY RXC observed since the MAC left reset |
 
+### Four-port RGMII on HPC0
+
+This target uses all four ports of the OP031-1V8 or OP041-1V8 on HPC0.
+Each port has its own RGMII bus, MDIO bus and PHY reset. Each 88E151x
+sits at MDIO address 0 on its own bus. Every port runs the single-port
+PHY sequencer, fixed calibrated I/O delays, and an emacZero MAC at
+1 Gb/s full duplex. One grouped IDELAYCTRL is replicated by Vivado
+into banks 67 and 68.
+
+| Port | RXC pin | Bank | MAC address | Endpoint IPv4 address |
+| --- | --- | --- | --- | --- |
+| P0 | F17 (LA00_CC, global clock) | 67 | `02:00:00:00:00:01` | base |
+| P1 | H18 (LA01_CC, not global clock) | 67 | `02:00:00:00:00:02` | base + 1 |
+| P2 | F11 (LA17_CC, global clock) | 68 | `02:00:00:00:00:03` | base + 2 |
+| P3 | D11 (LA18_CC, not global clock) | 68 | `02:00:00:00:00:04` | base + 3 |
+
+[Opsero ZCU106 HPC0 pins](https://github.com/fpgadeveloper/ethernet-fmc-zynq-gem/blob/master/Vivado/src/constraints/zcu106_hpc0.xdc)
+
+On ZCU106, the LA01_CC and LA18_CC clock pins of P1 and P3 are not
+global-clock pins, so their RXC reaches the BUFG through fabric routing.
+That route takes about 1.2 ns at the slow corner and 0.5 ns at the fast
+corner, whatever BUFGCE in the clock region is used. With the PHY's RX
+clock delay on, the spread leaves no valid window. P1 and P3 therefore
+run with the PHY's RX clock delay off. Their RXC is edge-aligned with
+the data, within the RGMII v2.0 skew of ±0.5 ns. The routed RXC
+insertion delay places the sampling edge in the data window, and the
+data go straight to the IDDRs with no delay cells. The ±0.5 ns figure
+comes from the RGMII v2.0 specification. It has not yet been checked
+against the 88E1512 datasheet's figure with the RX clock delay off. The
+build places the P1 and P3 BUFGs in the I/O bank's clock region, as
+Opsero's ZCU106 design does.
+
+After routing, the build balances setup and hold on every port. P1 and
+P3 have no RX delay to adjust, so the build tries three clock roots for
+each, re-routes its RXC, and keeps the root with the larger worst-case
+slack. It moves the RX data delay on P0 and P2 and the TXC delay on every
+port. It then checks both clock edges of every RX and TX lane against the
+PHY timing.
+
+The delay cells calibrate against the 300 MHz system clock, which
+reaches IDELAYCTRL through a BUFG. 300 MHz is the lowest reference that
+IDELAYCTRL accepts, so the pulse-width report shows zero slack on its
+REFCLK period check. That is the limit itself, not a timing failure.
+
+```bash
+vivado -mode batch -source fpga/zcu106/scripts/build_zcu106_opsero_rgmii_4port.tcl
+vivado -mode batch -source fpga/zcu106/scripts/build_zcu106_opsero_rgmii_4port.tcl -tclargs ip 192.168.1.200
+vivado -mode batch -source fpga/zcu106/scripts/build_zcu106_opsero_rgmii_4port.tcl -tclargs switch
+```
+
+The first command builds four independent UDP endpoints at
+`192.168.137.200` to `.203`. The image has no JTAG-AXI bridge, so the
+address cannot be changed at run time. Instead, `ip A.B.C.D` sets P0's
+address at build time, and P1 to P3 take the next three. The last command
+builds the [four-port Layer 2 switch](#four-port-layer-2-switch) with the
+RGMII lanes. Its forwarding, buffering and flow behavior are the same as in
+the SGMII switch. DIP0 selects cable-free PHY loopback on every port, and
+the switch excludes every port from forwarding while DIP0 is set. LED bits 0
+to 3 show ready ports P0 to P3, and bits 4 to 7 show their faults.
+
+```bash
+python fpga/zcu106/scripts/opsero_sgmii_status.py --interface rgmii --fmc-port 1 --expect loop
+python fpga/zcu106/scripts/opsero_sgmii_status.py --interface rgmii --fmc-port 1 --learning-switch --expect switch
+```
+
+Do not connect two switch ports to the same LAN. That forms a forwarding
+loop, and this switch runs no spanning tree.
+
+The `OPSERO-RGMII-4PORT-ENDPOINT` and `OPSERO-RGMII-4PORT-SWITCH`
+simulations drive each lane's MDIO bus from its own PHY model, through
+the DDR pins. Each peer runs on its own RXC phase. The endpoint test
+checks per-port loopback and ARP replies for each port's own address. The
+switch test checks loopback isolation, broadcast and unicast forwarding
+with sequence and payload checks, VLAN-tagged full-size frames, FCS drop,
+and a copper link loss on one port that leaves the other three forwarding.
+
+Routed results (Vivado 2025.2, 300 MHz delay reference). Each cell gives
+the worst setup / hold slack over all lanes and both clock edges of the
+port, after centering, with the final delay or P1/P3 clock root.
+
+| Port | Endpoint RX | Endpoint TX | Switch RX | Switch TX |
+| --- | --- | --- | --- | --- |
+| P0 | 0.220 / 0.221 ns, 1004 ps | 0.185 / 0.184 ns, TXC 97 ps | 0.341 / 0.337 ns, 585 ps | 0.182 / 0.181 ns, TXC 97 ps |
+| P1 | 0.180 / 0.184 ns, root X1Y3 | 0.172 / 0.172 ns, TXC 41 ps | 0.180 / 0.184 ns, root X1Y3 | 0.170 / 0.171 ns, TXC 39 ps |
+| P2 | 0.247 / 0.246 ns, 885 ps | 0.194 / 0.192 ns, TXC 55 ps | 0.247 / 0.246 ns, 885 ps | 0.194 / 0.192 ns, TXC 55 ps |
+| P3 | 0.170 / 0.186 ns, root X1Y4 | 0.201 / 0.199 ns, TXC 153 ps | 0.170 / 0.186 ns, root X1Y4 | 0.201 / 0.199 ns, TXC 153 ps |
+
+Both images meet timing with WNS +0.170 ns and WHS +0.010 ns.
+
 ## Files
 
 | File | Purpose |
@@ -704,6 +793,8 @@ limited to 1 Gb/s, such as a direct cable or a gigabit switch, as the
 | `rtl/zcu106_eth_demo.v` | emacZero MAC (GMII or RGMII) plus the ARP / ICMP / UDP-echo demo |
 | `rtl/zcu106_opsero_rgmii_top.v` | Single-port Opsero RGMII FMC top for HPC0 |
 | `rtl/fmc_rgmii_phy.v` | Marvell RGMII PHY configuration and link polling |
+| `rtl/zcu106_opsero_rgmii_4port_top.v` | Four-port Opsero RGMII FMC top for HPC0: endpoints or learning switch |
+| `rtl/fmc_rgmii_mac_lane.v` | One RGMII port: PHY sequencer, MAC reset, address setup, demo or switch port, probes |
 | `rtl/sfp_lb_tester.v` | Loopback tester: its own MAC, request generator and reply checker |
 | `rtl/i2c_init.v` | Power-up I2C register writer with NACK retry |
 | `rtl/zcu106_si5328_rom.vh` | I2C write list: mux select and Si5328 registers |
@@ -711,8 +802,11 @@ limited to 1 Gb/s, such as a direct cable or a gigabit switch, as the
 | `constraints/refclk_si570.xdc` | Reference clock pins and period, `si570` build |
 | `constraints/refclk_si5328.xdc` | Reference clock pins and period, `si5328` build |
 | `constraints/sfp1_lb.xdc` | SFP1 pins and the fcapz JTAG clock, `lb` build |
+| `constraints/opsero_rgmii_4port.xdc` | Four-port RGMII pins, clocks and calibration properties |
+| `constraints/opsero_rgmii_4port_rx_timing.xdc` | Four-port RGMII RX input delays per port and edge |
 | `scripts/build_zcu106.tcl` | Non-project Vivado build, including IP generation |
 | `scripts/build_zcu106_opsero_rgmii.tcl` | Non-project RGMII build and DDR I/O timing reports |
+| `scripts/build_zcu106_opsero_rgmii_4port.tcl` | Four-port RGMII build: delay centering, P1/P3 clock-root selection, RGMII signoff |
 | `scripts/program_zcu106.tcl` | Program a bitstream (default `build_zcu106/zcu106_top.bit`) over JTAG |
 | `scripts/sfp_lb_test.py` | Run the loopback tests through the fcapz EIO |
 | `scripts/sfp_perf_test.py` | Host throughput test against the demo's iperf2 sink and UDP blast |

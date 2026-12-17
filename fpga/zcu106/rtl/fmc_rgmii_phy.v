@@ -10,7 +10,10 @@ module fmc_rgmii_phy #(
     parameter [31:0] SETTLE_CYCLES = CLK_HZ / 100,
     parameter [31:0] POLL_CYCLES = CLK_HZ / 100,
     parameter [31:0] MDIO_TIMEOUT_CYCLES = CLK_HZ / 1000,
-    parameter [31:0] SOFT_RESET_TIMEOUT_CYCLES = CLK_HZ / 2 + CLK_HZ / 100
+    parameter [31:0] SOFT_RESET_TIMEOUT_CYCLES = CLK_HZ / 2 + CLK_HZ / 100,
+    // 1: the PHY delays RXC to center it in the data. 0: RXC is edge-aligned
+    // and the FPGA delays it instead.
+    parameter RX_CLOCK_DELAY = 1
 ) (
     input  wire        clk,
     input  wire        rst_n,
@@ -41,10 +44,10 @@ module fmc_rgmii_phy #(
         CLEAR_LINK_LATCH = 14, BASIC_STATUS = 15, PHY_STATUS = 16;
 
     // 88E151x Rev G, sections 2.5.1 and 3.1. Enable the PHY's internal TX
-    // sampling delay and RX clock delay. Select 1G on the MAC interface
-    // even when copper is down or forced into system loopback.
+    // sampling delay and, with RX_CLOCK_DELAY, its RX clock delay. Select
+    // 1G on the MAC interface even when copper is down or in system loopback.
     localparam [15:0] MAC_MASK = 16'h6070;
-    localparam [15:0] MAC_VALUE = 16'h0070;
+    localparam [15:0] MAC_VALUE = RX_CLOCK_DELAY ? 16'h0070 : 16'h0050;
     // Allow the PHY to clear BMCR.RESET over multiple settle intervals.
     // Round up the number of reads so the last check is at or after the
     // timeout, before counting the MDIO transfer times.

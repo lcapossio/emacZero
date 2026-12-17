@@ -62,7 +62,8 @@ def expected_link_ready(phy, link, sgmii, mode):
         ready = (ready and phy["power_good"] == 3 and
                  not link["ce_fault"] and not link.get("address_fault", 0))
     else:
-        ready = ready and phy["rx_delay_ready"] and link["rx_clock_seen"]
+        ready = (ready and phy["rx_delay_ready"] and link["rx_clock_seen"] and
+                 not link.get("address_fault", 0))
     if mode == "loop":
         return (ready and phy["loop_mode"] and link["loop_mode"] and link["loop_done"] and
                 not link["loop_failed"] and link["loop_frames"] == 1024 and
@@ -77,7 +78,7 @@ def main():
     parser.add_argument("--tap", default="xczu7.tap")
     parser.add_argument("--interface", choices=("sgmii", "rgmii"), default="sgmii")
     parser.add_argument("--fmc-port", type=int, choices=range(4),
-                        help="select a lane in the four-port SGMII image")
+                        help="select a lane in the four-port SGMII or RGMII image")
     parser.add_argument("--learning-switch", action="store_true",
                         help="decode the learning-switch image's per-port counters")
     parser.add_argument("--phy-only", action="store_true", help="read USER2 without touching the MAC")
@@ -89,8 +90,6 @@ def main():
     four_port = args.fmc_port is not None
     if args.learning_switch and not four_port:
         parser.error("--learning-switch requires --fmc-port")
-    if four_port and args.interface != "sgmii":
-        parser.error("--fmc-port requires the four-port SGMII image")
     if four_port and (args.mac or args.clear_mac):
         if args.learning_switch:
             parser.error("Read the switch counters with --learning-switch and --fmc-port")
@@ -106,7 +105,10 @@ def main():
         # an idle link. Require the rest of the status to agree twice.
         sgmii = args.interface == "sgmii"
         phy_mask = ~((0xffff << 96) | ((0xf if sgmii else 0x1f) << 8))
-        phy_marker = 0x1462 if four_port else (0x1062 if sgmii else 0x1052)
+        if four_port:
+            phy_marker = 0x1462 if sgmii else 0x1452
+        else:
+            phy_marker = 0x1062 if sgmii else 0x1052
         phy = retry(read_probe, args, 2, 128, phy_marker,
                     PHY_FIELDS if sgmii else RGMII_PHY_FIELDS, phy_mask)
         status = {"phy": phy}
@@ -114,12 +116,15 @@ def main():
             status["fmc_port"] = args.fmc_port
         if not args.phy_only:
             # RUDI fields can change every clock even when the link is idle.
-            link_marker = 0x1463 if four_port else (0x1063 if sgmii else 0x1053)
+            if four_port:
+                link_marker = 0x1463 if sgmii else 0x1453
+            else:
+                link_marker = 0x1063 if sgmii else 0x1053
             link_fields = LINK_FIELDS if sgmii else RGMII_LINK_FIELDS
             if four_port:
                 link_fields += (("address_fault", 120, 1),)
             if args.learning_switch:
-                link_marker = 0x1473
+                link_marker = 0x1473 if sgmii else 0x1483
                 link_fields = tuple(field for field in link_fields if field[0] != "blast_frames")
                 link_fields += (("switch_rx_drops", 48, 32), ("switch_tx_frames_low", 121, 23))
             link = retry(read_probe, args, 3, 160, link_marker, link_fields,

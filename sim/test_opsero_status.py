@@ -105,6 +105,31 @@ class TestFourPortProbe(unittest.TestCase):
         self.assertEqual(link["switch_tx_frames_low"], 0x259)
         self.assertNotIn("blast_frames", link)
 
+    def test_rgmii_learning_switch_uses_its_markers_and_ready_bits(self):
+        # PHY: configured, copper ready, RX delays calibrated, not in loopback.
+        phy_word = ((0x1452 << 112) | (1 << 6) | 0x6) << 128
+        # Link: traffic ready and RX clock seen on P1; P0 is idle.
+        link_word = ((0x1483 << 144) | (0x12 << 121) | (3 << 116) | (4 << 48)) << 160
+        for rx_clock_seen in (1, 0):
+            with self.subTest(rx_clock_seen=rx_clock_seen):
+                phy_eio = Mock(in_w=512, out_w=1)
+                phy_eio.read_inputs.return_value = phy_word
+                link_eio = Mock(in_w=640, out_w=1)
+                link_eio.read_inputs.return_value = (
+                    link_word if rx_clock_seen else link_word & ~(1 << (117 + 160)))
+                args = ["status", "--interface", "rgmii", "--fmc-port", "1",
+                        "--learning-switch", "--expect", "switch"]
+                with (patch.object(sys, "argv", args),
+                      patch.object(status, "EioController", side_effect=[phy_eio, link_eio]),
+                      contextlib.redirect_stdout(io.StringIO()) as stdout,
+                      contextlib.redirect_stderr(io.StringIO())):
+                    self.assertEqual(status.main(), 0 if rx_clock_seen else 1)
+
+                link = json.loads(stdout.getvalue())["link"]
+                self.assertEqual(link["switch_rx_drops"], 4)
+                self.assertEqual(link["switch_tx_frames_low"], 0x12)
+                self.assertEqual(link["rx_clock_seen"], rx_clock_seen)
+
 
 if __name__ == "__main__":
     unittest.main()

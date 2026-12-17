@@ -663,6 +663,24 @@ OPSERO_TESTS = [
     },
     *[
         {
+            "name": f"OPSERO-RGMII-4PORT-{mode}",
+            "srcs": OPSERO_DATAPATH_SRCS + [
+                "fpga/zcu106/rtl/fmc_rgmii_phy.v",
+                "fpga/zcu106/rtl/fmc_rgmii_mac_lane.v",
+                "fpga/zcu106/rtl/fmc_sgmii_switch.v",
+                "sim/tb/fmc_rgmii_phy_model.v",
+                "sim/tb/tb_fmc_rgmii_4port.v",
+            ],
+            "out": f"sim/tb_fmc_rgmii_4port_{mode.lower()}.vvp",
+            "iverilog_args": (
+                f"{OPSERO_DATAPATH_ARGS} -s tb_fmc_rgmii_4port "
+                f"-P tb_fmc_rgmii_4port.SWITCH={switch}"
+            ),
+        }
+        for mode, switch in (("ENDPOINT", 0), ("SWITCH", 1))
+    ],
+    *[
+        {
             "name": f"OPSERO-RGMII-PERF-{speed.upper()}",
             "srcs": OPSERO_DATAPATH_SRCS + ["sim/tb/tb_zcu106_perf.v"],
             "out": f"sim/tb_opsero_rgmii_perf_{speed}.vvp",
