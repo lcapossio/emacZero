@@ -785,6 +785,12 @@ port, after centering, with the final delay or P1/P3 clock root.
 
 Both images meet timing with WNS +0.170 ns and WHS +0.010 ns.
 
+First board result (2026-12-20, endpoint image with `ip 192.168.1.210`):
+P0 and P2, cabled to a LAN switch, link at 1000 Mb/s full duplex and pass
+ping with 1472-byte payloads and a 2000-payload `sfp_perf_test.py --tests
+echo` run. P1 and P3, the ports with the PHY's RX clock delay off, are
+not yet tested on hardware.
+
 ## Files
 
 | File | Purpose |
