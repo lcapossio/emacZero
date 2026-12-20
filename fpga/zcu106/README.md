@@ -785,24 +785,29 @@ port, after centering, with the final delay or P1/P3 clock root.
 
 Both images meet timing with WNS +0.170 ns and WHS +0.010 ns.
 
-First board result (2026-12-20, endpoint image with `ip 192.168.1.210`):
-P0 and P2, cabled to a LAN switch, link at 1000 Mb/s full duplex and pass
-ping with 1472-byte payloads and a 2000-payload `sfp_perf_test.py --tests
-echo` run. With the host on the same switch over a 2.5 Gb/s link,
-`sfp_perf_test.py` gives on both ports:
+Board results (2026-12-20, endpoint image with `ip 192.168.1.210`). Each
+port was cabled to a LAN switch, two at a time, with the host on the same
+switch over a 2.5 Gb/s link. All four ports link at 1000 Mb/s full duplex.
+Every port passes ping with 1472-byte payloads and `sfp_perf_test.py --tests
+echo` (2000 payloads on P0 and P2, 20,000 on P1 and P3). The table gives
+`sfp_perf_test.py` results with 1,000,000 1472-byte payloads per test.
 
-| Test (1,000,000 x 1472-byte payloads) | P0 | P2 |
-| --- | --- | --- |
-| FPGA -> host | 957.1 Mb/s, 100% of line rate, 0 lost | 957.1 Mb/s, 100%, 0 lost |
-| host -> FPGA, paced to 900 and 940 Mb/s | 0 lost | 0 lost |
-| host -> FPGA, unpaced | 51% lost | 31% lost |
-| duplex, host paced to 940 Mb/s | 1.1% of host frames lost | 0.7% lost |
+| Test | P0 | P1 | P2 | P3 |
+| --- | --- | --- | --- | --- |
+| FPGA -> host | 957.1 Mb/s, 0 lost | 957.1 Mb/s, 0 lost | 957.1 Mb/s, 0 lost | 957.1 Mb/s, 0 lost |
+| host -> FPGA, paced to 900 or 940 Mb/s | 0 lost | 0 lost; one run lost 593 in the switch | 0 lost | 0 lost; some runs lost 0.02-0.8% in the switch |
+| host -> FPGA, unpaced | 51% lost | 35% lost | 31% lost | 31% lost |
+
+All FPGA -> host runs reached 100% of line rate.
 
 Host-to-FPGA losses happen in the switch: the host sends in bursts above
-1 Gb/s and the switch runs without flow control. In one P0 duplex run the
-switch sent 985,412 frames to the port and the FPGA counted 985,382 test
-packets, so every frame the switch delivered arrived. P1 and P3, the
-ports with the PHY's RX clock delay off, are not yet tested on hardware.
+1 Gb/s and the switch runs without flow control. For each lossy run checked
+(P0 duplex, P1 at 900 Mb/s, P3 at 940 Mb/s), the frames the switch sent to
+the port matched the FPGA's count apart from a few broadcast frames. For
+example, on P3 the switch sent 992,102 frames and the FPGA counted 992,090
+test packets. So P1 and P3, with the PHY's RX clock delay off, receive
+every frame the switch delivers at line rate. This board result does not
+replace a check of the ±0.5 ns skew against the 88E1512 datasheet.
 
 ## Files
 
