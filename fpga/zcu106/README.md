@@ -788,8 +788,21 @@ Both images meet timing with WNS +0.170 ns and WHS +0.010 ns.
 First board result (2026-12-20, endpoint image with `ip 192.168.1.210`):
 P0 and P2, cabled to a LAN switch, link at 1000 Mb/s full duplex and pass
 ping with 1472-byte payloads and a 2000-payload `sfp_perf_test.py --tests
-echo` run. P1 and P3, the ports with the PHY's RX clock delay off, are
-not yet tested on hardware.
+echo` run. With the host on the same switch over a 2.5 Gb/s link,
+`sfp_perf_test.py` gives on both ports:
+
+| Test (1,000,000 x 1472-byte payloads) | P0 | P2 |
+| --- | --- | --- |
+| FPGA -> host | 957.1 Mb/s, 100% of line rate, 0 lost | 957.1 Mb/s, 100%, 0 lost |
+| host -> FPGA, paced to 900 and 940 Mb/s | 0 lost | 0 lost |
+| host -> FPGA, unpaced | 51% lost | 31% lost |
+| duplex, host paced to 940 Mb/s | 1.1% of host frames lost | 0.7% lost |
+
+Host-to-FPGA losses happen in the switch: the host sends in bursts above
+1 Gb/s and the switch runs without flow control. In one P0 duplex run the
+switch sent 985,412 frames to the port and the FPGA counted 985,382 test
+packets, so every frame the switch delivered arrived. P1 and P3, the
+ports with the PHY's RX clock delay off, are not yet tested on hardware.
 
 ## Files
 
