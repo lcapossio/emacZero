@@ -809,6 +809,16 @@ test packets. So P1 and P3, with the PHY's RX clock delay off, receive
 every frame the switch delivers at line rate. This board result does not
 replace a check of the ±0.5 ns skew against the 88E1512 datasheet.
 
+A longer soak sent 50,000,000 host-paced frames to each of P1 and P3. The
+switch delivered 48,558,331 frames to P1 and 49,349,521 to P3; the
+FPGA counted 48,557,317 and 49,348,707 test packets. The differences (1,014
+and 814) include the LAN's broadcast frames, which the FPGA receives but
+does not count. So at most about 2 in 100,000 frames could have been lost
+in the FPGA. The four-port image does not read the MAC's receive error
+counters, so it cannot show zero directly. With P1 and P3 transmitting
+together at line rate, the switch counted 1,000,001 good frames from each
+port: the 1,000,000 test frames and one stats reply.
+
 ## Files
 
 | File | Purpose |
