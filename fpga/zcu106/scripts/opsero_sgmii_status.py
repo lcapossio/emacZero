@@ -90,10 +90,10 @@ def main():
     four_port = args.fmc_port is not None
     if args.learning_switch and not four_port:
         parser.error("--learning-switch requires --fmc-port")
-    if four_port and (args.mac or args.clear_mac):
-        if args.learning_switch:
-            parser.error("Read the switch counters with --learning-switch and --fmc-port")
-        parser.error("Use the lane's UDP statistics for the four-port image")
+    if four_port and args.clear_mac:
+        parser.error("The four-port image reads MAC counters only; compare two readings")
+    if four_port and args.mac and args.interface != "rgmii":
+        parser.error("Use the lane's UDP statistics for the four-port SGMII image")
     if args.phy_only and (args.mac or args.clear_mac or args.expect):
         parser.error("--phy-only cannot be combined with a MAC request or --expect")
     if args.expect == "loop" and args.clear_mac:
@@ -132,11 +132,13 @@ def main():
             status["link"] = link
             if args.expect:
                 ready = expected_link_ready(phy, link, sgmii, args.expect)
-            wants_mac = not four_port and (args.mac or args.clear_mac or args.expect == "loop")
+            wants_mac = args.mac or (not four_port and (args.clear_mac or args.expect == "loop"))
             if wants_mac and (not args.clear_mac or ready):
                 if not link["gmii_reset_n"]:
                     raise RuntimeError("The MAC domain is held in reset. Use --phy-only.")
-                status["mac"] = retry(mac_session, args, args.clear_mac)
+                # The four-port RGMII image maps lane N's CSRs at 0x100 * N.
+                base = 0x100 * args.fmc_port if four_port else 0
+                status["mac"] = retry(mac_session, args, args.clear_mac, None, base)
     except (WrongBuild, RuntimeError, OSError) as error:
         print(str(error), file=sys.stderr)
         return 1

@@ -8,6 +8,7 @@
 // SWITCH=0: per-port loopback tests, then ARP for each port's own address.
 // SWITCH=1: loopback isolation, broadcast and unicast forwarding, FCS drop,
 // and a link loss on one port that leaves the others forwarding.
+// Both modes read each port's MAC CSRs through the JTAG read mux.
 
 module tb_fmc_rgmii_4port;
     parameter SWITCH = 0;
@@ -28,6 +29,25 @@ module tb_fmc_rgmii_4port;
     wire [3:0] rx_valid, rx_sof, rx_last, rx_error, tx_valid, tx_last, tx_ready;
     wire [127:0] rx_drops, tx_frames;
     wire [191:0] last_dst, last_src;
+
+    // The JTAG bridge's side of the CSR read mux, driven by csr_read/csr_write.
+    reg [31:0] csr_araddr = 0;
+    reg csr_arvalid = 0, csr_rready = 0, csr_awvalid = 0, csr_wvalid = 0, csr_bready = 0;
+    wire csr_arready, csr_rvalid, csr_awready, csr_wready, csr_bvalid;
+    wire [31:0] csr_rdata;
+    wire [1:0] csr_rresp, csr_bresp;
+    wire [7:0] lane_araddr, lane_rresp;
+    wire [3:0] lane_arvalid, lane_arready, lane_rvalid, lane_rready;
+    wire [127:0] lane_rdata;
+    fmc_csr_read_mux csr_mux (
+        .clk(clk), .rst_n(mgmt_rst_n), .mac_reset_n(mac_reset),
+        .s_awvalid(csr_awvalid), .s_awready(csr_awready), .s_wvalid(csr_wvalid),
+        .s_wready(csr_wready), .s_bresp(csr_bresp), .s_bvalid(csr_bvalid), .s_bready(csr_bready),
+        .s_araddr(csr_araddr), .s_arvalid(csr_arvalid), .s_arready(csr_arready),
+        .s_rdata(csr_rdata), .s_rresp(csr_rresp), .s_rvalid(csr_rvalid), .s_rready(csr_rready),
+        .m_araddr(lane_araddr), .m_arvalid(lane_arvalid), .m_arready(lane_arready),
+        .m_rdata(lane_rdata), .m_rresp(lane_rresp), .m_rvalid(lane_rvalid), .m_rready(lane_rready)
+    );
 
     generate if (SWITCH) begin : gen_switch
         reg [2:0] fabric_reset = 0;
@@ -149,7 +169,11 @@ module tb_fmc_rgmii_4port;
             .switch_rx_data(rx_data[8*port +: 8]), .switch_rx_valid(rx_valid[port]),
             .switch_rx_sof(rx_sof[port]), .switch_rx_last(rx_last[port]),
             .switch_rx_error(rx_error[port]),
-            .switch_rx_drops(rx_drops[32*port +: 32]), .switch_tx_count(tx_frames[32*port +: 23])
+            .switch_rx_drops(rx_drops[32*port +: 32]), .switch_tx_count(tx_frames[32*port +: 23]),
+            .csr_araddr(lane_araddr), .csr_arvalid(lane_arvalid[port]),
+            .csr_arready(lane_arready[port]), .csr_rdata(lane_rdata[32*port +: 32]),
+            .csr_rresp(lane_rresp[2*port +: 2]), .csr_rvalid(lane_rvalid[port]),
+            .csr_rready(lane_rready[port])
         );
         defparam lane.u_phy.RESET_CYCLES = 20;
         defparam lane.u_phy.SETTLE_CYCLES = 20;
@@ -318,7 +342,97 @@ module tb_fmc_rgmii_4port;
         end
     endtask
 
+    // One read through the mux, as the bridge issues it. Handshakes are
+    // sampled at the clock edge, before that edge's register updates.
+    task csr_read;
+        input [31:0] address;
+        output [31:0] data;
+        output [1:0] resp;
+        integer cycles;
+        begin
+            @(negedge clk);
+            csr_araddr = address;
+            csr_arvalid = 1;
+            cycles = 0;
+            @(posedge clk);
+            while (!csr_arready) begin
+                cycles = cycles + 1;
+                if (cycles > 100) $fatal(1, "CSR read of 0x%0h: no ARREADY", address);
+                @(posedge clk);
+            end
+            @(negedge clk);
+            csr_arvalid = 0;
+            csr_rready = 1;
+            @(posedge clk);
+            while (!csr_rvalid) begin
+                cycles = cycles + 1;
+                if (cycles > 100) $fatal(1, "CSR read of 0x%0h: no RVALID", address);
+                @(posedge clk);
+            end
+            data = csr_rdata;
+            resp = csr_rresp;
+            @(negedge clk);
+            csr_rready = 0;
+        end
+    endtask
+
+    task csr_expect;
+        input [31:0] address, data;
+        input [1:0] resp;
+        reg [31:0] got;
+        reg [1:0] got_resp;
+        begin
+            csr_read(address, got, got_resp);
+            if (got !== data || got_resp !== resp)
+                $fatal(1, "CSR 0x%0h read 0x%h resp %0d, expected 0x%h resp %0d",
+                       address, got, got_resp, data, resp);
+        end
+    endtask
+
+    // A write must be refused without reaching any MAC.
+    task csr_write_refused;
+        integer cycles;
+        begin
+            @(negedge clk);
+            csr_awvalid = 1;
+            csr_wvalid = 1;
+            csr_bready = 1;
+            cycles = 0;
+            @(posedge clk);
+            while (!(csr_bvalid && csr_bresp == 2'b10)) begin
+                if (csr_awready) csr_awvalid <= 0;
+                if (csr_wready) csr_wvalid <= 0;
+                cycles = cycles + 1;
+                if (cycles > 100) $fatal(1, "CSR write got no SLVERR response");
+                @(posedge clk);
+            end
+            @(negedge clk);
+            csr_awvalid = 0;
+            csr_wvalid = 0;
+            csr_bready = 0;
+        end
+    endtask
+
+    // Each port answers at its own offset with its own MAC address and no
+    // RX errors; a write and an address past the four ports get SLVERR.
+    task check_csr_ports;
+        input [31:0] port0_rx_bad;
+        integer p;
+        begin
+            for (p = 0; p < 4; p = p + 1) begin
+                csr_expect(32'h100*p + 32'h00, {8'h00, 8'h02, 16'h454d}, 2'b00);
+                csr_expect(32'h100*p + 32'h0c, FIRST_MAC[31:0] + p, 2'b00);
+                csr_expect(32'h100*p + 32'h10, {16'd0, FIRST_MAC[47:32]}, 2'b00);
+                csr_expect(32'h100*p + 32'h38, p == 0 ? port0_rx_bad : 32'd0, 2'b00);
+            end
+            csr_expect(32'h400, 32'hdeadbeef, 2'b10);
+            csr_write_refused;
+            csr_expect(32'h0c, FIRST_MAC[31:0], 2'b00);
+        end
+    endtask
+
     reg [31:0] tx_before_flap;
+    integer i_port;
     initial begin
         wait_mgmt(5);
         mgmt_rst_n = 1;
@@ -353,7 +467,10 @@ module tb_fmc_rgmii_4port;
             repeat (2000) @(negedge clk);
             if (wire_frames !== 32'h01010101 || fault !== 0)
                 $fatal(1, "A port answered for another port's address or faulted");
-            $display("PASS: four RGMII lanes, own MDIO and loopback, per-port MAC and IP");
+            check_csr_ports(0);
+            for (i_port = 0; i_port < 4; i_port = i_port + 1)
+                csr_expect(32'h100*i_port + 32'h40, FIRST_IP + i_port, 2'b00);
+            $display("PASS: four RGMII lanes, own MDIO and loopback, per-port MAC and IP, CSR reads");
         end else begin
             check_broadcast = 1;
             fork
@@ -380,6 +497,8 @@ module tb_fmc_rgmii_4port;
             repeat (1000) @(negedge clk);
             if (wire_frames !== 32'h06060606 || fault !== 0)
                 $fatal(1, "A corrupt frame was forwarded or a port faulted");
+            // The MAC counted the corrupt frame on P0 alone.
+            check_csr_ports(1);
 
             // Copper link loss on P1 resets only P1. The others keep forwarding.
             @(negedge clk_mgmt) copper_link[1] = 0;
@@ -387,6 +506,9 @@ module tb_fmc_rgmii_4port;
             @(negedge clk);
             if (fabric_up !== 4'b1101)
                 $fatal(1, "P1 link loss disturbed another port: up=%b reset=%b", fabric_up, mac_reset);
+            // A port held in reset answers SLVERR; its neighbours still read.
+            csr_expect(32'h100, 32'hdeadbeef, 2'b10);
+            csr_expect(32'h20c, FIRST_MAC[31:0] + 2, 2'b00);
             check_unicast = 0;
             tx_before_flap = tx_frames[95:64];
             send_frame(3, HOST_MAC+48'd2, 60, 0, 0, 0);
@@ -401,7 +523,7 @@ module tb_fmc_rgmii_4port;
             repeat (1000) @(negedge clk);
             if (wire_frames !== 32'h06070707)
                 $fatal(1, "Unexpected forwarding after P1 recovered: %h", wire_frames);
-            $display("PASS: four RGMII lanes, loopback isolation, forwarding, FCS drop, link loss");
+            $display("PASS: four RGMII lanes, loopback isolation, forwarding, FCS drop, link loss, CSR reads");
         end
         $display("ALL TESTS PASSED");
         $finish;

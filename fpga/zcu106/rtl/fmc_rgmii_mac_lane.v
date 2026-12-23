@@ -38,7 +38,15 @@ module fmc_rgmii_mac_lane #(
     output wire [7:0]   switch_rx_data,
     output wire         switch_rx_valid, switch_rx_sof, switch_rx_last, switch_rx_error,
     input  wire [31:0]  switch_rx_drops,
-    input  wire [22:0]  switch_tx_count
+    input  wire [22:0]  switch_tx_count,
+    // Read channel of the MAC CSRs, for the JTAG bridge in the top
+    input  wire [7:0]   csr_araddr,
+    input  wire         csr_arvalid,
+    output wire         csr_arready,
+    output wire [31:0]  csr_rdata,
+    output wire [1:0]   csr_rresp,
+    output wire         csr_rvalid,
+    input  wire         csr_rready
 );
     wire phy_loop_mode;
     wire [15:0] id1, id2, phy_status, basic_status, last_mdio;
@@ -139,8 +147,9 @@ module fmc_rgmii_mac_lane #(
         .s_axi_awaddr(awaddr), .s_axi_awvalid(mac_reset_n && aw_pending), .s_axi_awready(awready),
         .s_axi_wdata(wdata), .s_axi_wstrb(4'hf), .s_axi_wvalid(mac_reset_n && w_pending),
         .s_axi_wready(wready), .s_axi_bresp(bresp), .s_axi_bvalid(bvalid), .s_axi_bready(1'b1),
-        .s_axi_araddr(8'd0), .s_axi_arvalid(1'b0), .s_axi_arready(),
-        .s_axi_rdata(), .s_axi_rresp(), .s_axi_rvalid(), .s_axi_rready(1'b1),
+        .s_axi_araddr(csr_araddr), .s_axi_arvalid(csr_arvalid), .s_axi_arready(csr_arready),
+        .s_axi_rdata(csr_rdata), .s_axi_rresp(csr_rresp), .s_axi_rvalid(csr_rvalid),
+        .s_axi_rready(csr_rready),
         .blast_frames_clear(1'b0), .blast_frames(blast_frames),
         .loop_mode(loop_mode), .loop_start(traffic_ready),
         .loop_done(loop_done), .loop_failed(loop_failed), .loop_frames(loop_frames),

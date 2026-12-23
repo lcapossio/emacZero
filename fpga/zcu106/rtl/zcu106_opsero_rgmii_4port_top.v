@@ -98,6 +98,10 @@ module zcu106_opsero_rgmii_4port_top #(
     wire [3:0] switch_rx_valid, switch_rx_sof, switch_rx_last, switch_rx_error;
     wire [3:0] switch_tx_valid, switch_tx_last, switch_tx_ready;
     wire [127:0] switch_rx_drops, switch_tx_frames;
+    wire [7:0] csr_araddr;
+    wire [3:0] csr_arvalid, csr_arready, csr_rvalid, csr_rready;
+    wire [127:0] csr_rdata;
+    wire [7:0] csr_rresp;
     genvar port, lane;
     generate
         if (SWITCH_MODE) begin : gen_switch
@@ -189,7 +193,11 @@ module zcu106_opsero_rgmii_4port_top #(
                 .switch_rx_sof(switch_rx_sof[port]), .switch_rx_last(switch_rx_last[port]),
                 .switch_rx_error(switch_rx_error[port]),
                 .switch_rx_drops(switch_rx_drops[32*port +: 32]),
-                .switch_tx_count(switch_tx_frames[32*port +: 23])
+                .switch_tx_count(switch_tx_frames[32*port +: 23]),
+                .csr_araddr(csr_araddr), .csr_arvalid(csr_arvalid[port]),
+                .csr_arready(csr_arready[port]), .csr_rdata(csr_rdata[32*port +: 32]),
+                .csr_rresp(csr_rresp[2*port +: 2]), .csr_rvalid(csr_rvalid[port]),
+                .csr_rready(csr_rready[port])
             );
         end
     endgenerate
@@ -200,6 +208,43 @@ module zcu106_opsero_rgmii_4port_top #(
     fcapz_eio_xilinxus #(.IN_W(640), .OUT_W(1), .CHAIN(3)) u_link_eio (
         .probe_in(link_probes), .probe_out()
     );
+
+    // JTAG reads of each port's MAC counters (fmc_csr_read_mux).
+    (* ASYNC_REG = "TRUE" *) reg [2:0] reset125 = 3'b000;
+    always @(posedge clk_125 or negedge rst50_n)
+        if (!rst50_n) reset125 <= 0;
+        else reset125 <= {reset125[1:0], 1'b1};
+    wire rst125_n = reset125[2];
+
+    wire [31:0] jtag_araddr, jtag_rdata;
+    wire [1:0] jtag_rresp, jtag_bresp;
+    wire jtag_awvalid, jtag_awready, jtag_wvalid, jtag_wready, jtag_bvalid, jtag_bready;
+    wire jtag_arvalid, jtag_arready, jtag_rvalid, jtag_rready;
+    fcapz_ejtagaxi_xilinxus #(.ADDR_W(32), .DATA_W(32), .CHAIN(4)) u_jtag_axi (
+        .axi_clk(clk_125), .axi_rst(!rst125_n),
+        .m_axi_awaddr(), .m_axi_awlen(), .m_axi_awsize(), .m_axi_awburst(),
+        .m_axi_awvalid(jtag_awvalid), .m_axi_awready(jtag_awready), .m_axi_awprot(),
+        .m_axi_wdata(), .m_axi_wstrb(), .m_axi_wvalid(jtag_wvalid),
+        .m_axi_wready(jtag_wready), .m_axi_wlast(),
+        .m_axi_bresp(jtag_bresp), .m_axi_bvalid(jtag_bvalid), .m_axi_bready(jtag_bready),
+        .m_axi_araddr(jtag_araddr), .m_axi_arlen(), .m_axi_arsize(), .m_axi_arburst(),
+        .m_axi_arvalid(jtag_arvalid), .m_axi_arready(jtag_arready), .m_axi_arprot(),
+        .m_axi_rdata(jtag_rdata), .m_axi_rresp(jtag_rresp), .m_axi_rvalid(jtag_rvalid),
+        .m_axi_rlast(1'b1), .m_axi_rready(jtag_rready),
+        .debug_tck(), .debug_tck_edge(), .debug_axi(), .debug_axi_edge()
+    );
+
+    fmc_csr_read_mux u_csr_mux (
+        .clk(clk_125), .rst_n(rst125_n), .mac_reset_n(mac_reset_n),
+        .s_awvalid(jtag_awvalid), .s_awready(jtag_awready),
+        .s_wvalid(jtag_wvalid), .s_wready(jtag_wready),
+        .s_bresp(jtag_bresp), .s_bvalid(jtag_bvalid), .s_bready(jtag_bready),
+        .s_araddr(jtag_araddr), .s_arvalid(jtag_arvalid), .s_arready(jtag_arready),
+        .s_rdata(jtag_rdata), .s_rresp(jtag_rresp), .s_rvalid(jtag_rvalid), .s_rready(jtag_rready),
+        .m_araddr(csr_araddr), .m_arvalid(csr_arvalid), .m_arready(csr_arready),
+        .m_rdata(csr_rdata), .m_rresp(csr_rresp), .m_rvalid(csr_rvalid), .m_rready(csr_rready)
+    );
+
     // LEDs 0-3: port traffic ready. LEDs 4-7: port PHY, address, or loop fault.
     assign LED = {lane_fault, traffic_ready};
 endmodule

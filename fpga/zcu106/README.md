@@ -747,8 +747,8 @@ vivado -mode batch -source fpga/zcu106/scripts/build_zcu106_opsero_rgmii_4port.t
 ```
 
 The first command builds four independent UDP endpoints at
-`192.168.137.200` to `.203`. The image has no JTAG-AXI bridge, so the
-address cannot be changed at run time. Instead, `ip A.B.C.D` sets P0's
+`192.168.137.200` to `.203`. The image's JTAG-AXI bridge only reads, so
+the address cannot be changed at run time. Instead, `ip A.B.C.D` sets P0's
 address at build time, and P1 to P3 take the next three. The last command
 builds the [four-port Layer 2 switch](#four-port-layer-2-switch) with the
 RGMII lanes. Its forwarding, buffering and flow behavior are the same as in
@@ -764,6 +764,24 @@ python fpga/zcu106/scripts/opsero_sgmii_status.py --interface rgmii --fmc-port 1
 Do not connect two switch ports to the same LAN. That forms a forwarding
 loop, and this switch runs no spanning tree.
 
+Both images read each port's MAC counters through an fcapz JTAG-AXI
+bridge on USER4 (`rtl/fmc_csr_read_mux.v`). Port N's CSRs sit at
+0x100 * N. The bridge only reads, because each lane's address setup owns its
+MAC's write channel. A write gets SLVERR, and so does a read of a port whose
+MAC is held in reset, for example a port with no cable. The counters cannot
+be cleared, so compare two readings.
+
+```bash
+python fpga/zcu106/scripts/opsero_sgmii_status.py --interface rgmii --fmc-port 1 --mac
+```
+
+In the endpoint image the MAC counts only frames that pass its destination
+address filter. Frames that fail it, such as multicast or another host's
+unicast flooded by a LAN switch, are counted nowhere, not even as FCS
+errors. Switch ports receive every frame. The switch image's bridge is
+built and simulated but has not run on hardware. Its status read needs
+`--learning-switch --mac`, which has no unit test yet.
+
 The `OPSERO-RGMII-4PORT-ENDPOINT` and `OPSERO-RGMII-4PORT-SWITCH`
 simulations drive each lane's MDIO bus from its own PHY model, through
 the DDR pins. Each peer runs on its own RXC phase. The endpoint test
@@ -771,6 +789,9 @@ checks per-port loopback and ARP replies for each port's own address. The
 switch test checks loopback isolation, broadcast and unicast forwarding
 with sequence and payload checks, VLAN-tagged full-size frames, FCS drop,
 and a copper link loss on one port that leaves the other three forwarding.
+Both tests read each port's CSRs through the read mux. They check the
+per-port MAC address, the RX error count (one FCS error on P0 in the switch
+test), and SLVERR for writes, addresses past P3 and a port held in reset.
 
 Routed results (Vivado 2025.2, 300 MHz delay reference). Each cell gives
 the worst setup / hold slack over all lanes and both clock edges of the
@@ -778,14 +799,20 @@ port, after centering, with the final delay or P1/P3 clock root.
 
 | Port | Endpoint RX | Endpoint TX | Switch RX | Switch TX |
 | --- | --- | --- | --- | --- |
-| P0 | 0.220 / 0.221 ns, 1004 ps | 0.185 / 0.184 ns, TXC 97 ps | 0.341 / 0.337 ns, 585 ps | 0.182 / 0.181 ns, TXC 97 ps |
-| P1 | 0.180 / 0.184 ns, root X1Y3 | 0.172 / 0.172 ns, TXC 41 ps | 0.180 / 0.184 ns, root X1Y3 | 0.170 / 0.171 ns, TXC 39 ps |
-| P2 | 0.247 / 0.246 ns, 885 ps | 0.194 / 0.192 ns, TXC 55 ps | 0.247 / 0.246 ns, 885 ps | 0.194 / 0.192 ns, TXC 55 ps |
-| P3 | 0.170 / 0.186 ns, root X1Y4 | 0.201 / 0.199 ns, TXC 153 ps | 0.170 / 0.186 ns, root X1Y4 | 0.201 / 0.199 ns, TXC 153 ps |
+| P0 | 0.341 / 0.337 ns, 585 ps | 0.185 / 0.184 ns, TXC 97 ps | 0.341 / 0.337 ns, 585 ps | 0.185 / 0.184 ns, TXC 97 ps |
+| P1 | 0.180 / 0.184 ns, root X1Y3 | 0.172 / 0.172 ns, TXC 41 ps | 0.180 / 0.184 ns, root X1Y3 | 0.172 / 0.172 ns, TXC 41 ps |
+| P2 | 0.222 / 0.222 ns, 980 ps | 0.194 / 0.192 ns, TXC 55 ps | 0.247 / 0.246 ns, 885 ps | 0.194 / 0.192 ns, TXC 55 ps |
+| P3 | 0.213 / 0.101 ns, root X1Y5 | 0.201 / 0.199 ns, TXC 153 ps | 0.170 / 0.186 ns, root X1Y4 | 0.201 / 0.199 ns, TXC 153 ps |
 
-Both images meet timing with WNS +0.170 ns and WHS +0.010 ns.
+The build picks P1's and P3's roots from trial routes, then routes again. In
+the endpoint image P3's final route at X1Y5 measures 0.213 / 0.101 ns, not
+its trial's 0.123 / 0.264 ns. Its hold margin is the smallest of any port.
 
-Board results (2026-12-20, endpoint image with `ip 192.168.1.210`). Each
+The endpoint image meets timing with WNS +0.172 ns and WHS +0.010 ns, and
+the switch image with WNS +0.170 ns and WHS +0.011 ns.
+
+Board results (2026-12-20, endpoint image with `ip 192.168.1.210`, built
+before the JTAG-AXI bridge was added). Each
 port was cabled to a LAN switch, two at a time, with the host on the same
 switch over a 2.5 Gb/s link. All four ports link at 1000 Mb/s full duplex.
 Every port passes ping with 1472-byte payloads and `sfp_perf_test.py --tests
@@ -814,10 +841,36 @@ switch delivered 48,558,331 frames to P1 and 49,349,521 to P3; the
 FPGA counted 48,557,317 and 49,348,707 test packets. The differences (1,014
 and 814) include the LAN's broadcast frames, which the FPGA receives but
 does not count. So at most about 2 in 100,000 frames could have been lost
-in the FPGA. The four-port image does not read the MAC's receive error
-counters, so it cannot show zero directly. With P1 and P3 transmitting
-together at line rate, the switch counted 1,000,001 good frames from each
-port: the 1,000,000 test frames and one stats reply.
+in the FPGA. With P1 and P3 transmitting together at line rate, the switch
+counted 1,000,001 good frames from each port: the 1,000,000 test frames and
+one stats reply.
+
+The image with the bridge (2026-12-23, same address and cabling) passes
+ping and 20,000-payload echo on P1 and P3. A second 50,000,000-frame soak
+read the MAC counters before and after each port's run.
+
+| Count | P1 | P3 |
+| --- | --- | --- |
+| Frames the switch sent to the port | 47,926,286 | 47,935,144 |
+| MAC RX frames other than broadcast | 47,925,720 | 47,934,397 |
+| Test packets the FPGA counted | 47,925,689 | 47,934,373 |
+| Other unicast frames received, and replies sent | 31, 31 | 24, 24 |
+| MAC RX bad, alignment, overflow, oversize, drop and checksum errors | 0 | 0 |
+
+P3's after-run read timed out at the JTAG connect, so its row uses the next
+reading. Only broadcast frames arrived between the two, so the
+non-broadcast count is unaffected. On both ports every non-broadcast frame
+the MAC accepted is either a test packet or a request the FPGA answered.
+
+No accepted frame had an error. A bit error that leaves the destination
+address intact, which covers more than 99% of a full-size frame, would have
+been counted. The remaining gap from the switch's count is consistent with
+frames the address filter rejects. With no test traffic for 631 s, the
+switch sent 694 frames to P1 and 690 to P3, and the MACs counted 403 and
+401, all broadcast. That is 0.46 rejected frames per second on each port,
+or about 415 ± 20 over P1's run of just over 900 s, against the 430
+observed. A frame whose preamble or SFD was damaged would also be counted
+nowhere, so this bounds such losses statistically rather than proving zero.
 
 ## Files
 
@@ -829,6 +882,7 @@ port: the 1,000,000 test frames and one stats reply.
 | `rtl/fmc_rgmii_phy.v` | Marvell RGMII PHY configuration and link polling |
 | `rtl/zcu106_opsero_rgmii_4port_top.v` | Four-port Opsero RGMII FMC top for HPC0: endpoints or learning switch |
 | `rtl/fmc_rgmii_mac_lane.v` | One RGMII port: PHY sequencer, MAC reset, address setup, demo or switch port, probes |
+| `rtl/fmc_csr_read_mux.v` | Read-only JTAG-AXI access to the four lanes' MAC CSRs, 0x100 per port |
 | `rtl/sfp_lb_tester.v` | Loopback tester: its own MAC, request generator and reply checker |
 | `rtl/i2c_init.v` | Power-up I2C register writer with NACK retry |
 | `rtl/zcu106_si5328_rom.vh` | I2C write list: mux select and Si5328 registers |

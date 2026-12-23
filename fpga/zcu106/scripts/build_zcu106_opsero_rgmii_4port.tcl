@@ -135,6 +135,7 @@ read_verilog [list \
     fpga/arty_a7/rtl/arty_tx_arbiter.v \
     fpga/zcu106/rtl/fmc_rgmii_phy.v \
     fpga/zcu106/rtl/fmc_rgmii_mac_lane.v \
+    fpga/zcu106/rtl/fmc_csr_read_mux.v \
     fpga/zcu106/rtl/fmc_sgmii_loop_test.v \
     fpga/zcu106/rtl/fmc_sgmii_switch.v \
     fpga/zcu106/rtl/zcu106_eth_demo.v \
@@ -144,10 +145,16 @@ read_verilog [list \
     fcapz/rtl/fcapz_eio.v \
     fcapz/rtl/fcapz_eio_xilinx7.v \
     fcapz/rtl/fcapz_eio_xilinxus.v \
+    fcapz/rtl/fcapz_async_fifo.v \
+    fcapz/rtl/fcapz_ejtagaxi.v \
+    fcapz/rtl/fcapz_ejtagaxi_xilinx7.v \
+    fcapz/rtl/fcapz_ejtagaxi_xilinxus.v \
 ]
 set rx_timing_xdc fpga/zcu106/constraints/opsero_rgmii_4port_rx_timing.xdc
 read_xdc fpga/zcu106/constraints/opsero_rgmii_4port.xdc
 read_xdc $rx_timing_xdc
+# Enable the vendor XPM FIFO timing constraints in the JTAG bridge.
+auto_detect_xpm
 set synth [list synth_design -top $top -part $part -flatten_hierarchy rebuilt \
     -generic SWITCH_MODE=$switch_mode]
 if {$ip_generic ne {}} {lappend synth -generic $ip_generic}
@@ -199,9 +206,11 @@ if {![llength $app_clock] || abs([get_property PERIOD $app_clock] - 8.0) > 0.01}
 }
 if {[llength $rx_clocks] != 4} {error "Expected four RGMII RX clocks"}
 
-# The only JTAG crossings are diagnostic snapshots read while traffic is idle.
+# The JTAG crossings are diagnostic snapshots (USER2, USER3) and the CSR
+# read bridge (USER4), whose own synchronizers carry each crossing. Keep
+# them physically short, as in the one-port image.
 set bscan_cells [get_cells -hierarchical -filter {REF_NAME == BSCANE2}]
-if {[llength $bscan_cells] != 2} {error "Expected USER2 and USER3 BSCAN connections"}
+if {[llength $bscan_cells] != 3} {error "Expected USER2, USER3, and USER4 BSCAN connections"}
 foreach bscan $bscan_cells {
     set name tck_user[get_property JTAG_CHAIN $bscan]
     create_clock -name $name -period 100.0 [get_pins $bscan/INTERNAL_TCK]
@@ -209,6 +218,7 @@ foreach bscan $bscan_cells {
         error "$name did not propagate to TCK"
     }
     set_max_delay -datapath_only 8.0 -from $tx_clocks -to [get_clocks $name]
+    set_max_delay -datapath_only 8.0 -from [get_clocks $name] -to $tx_clocks
     set_max_delay -datapath_only 8.0 -from $rx_clocks -to [get_clocks $name]
 }
 # Keep the physical bound on each port's RX FIFO pointer crossing.

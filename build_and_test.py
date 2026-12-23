@@ -667,6 +667,7 @@ OPSERO_TESTS = [
             "srcs": OPSERO_DATAPATH_SRCS + [
                 "fpga/zcu106/rtl/fmc_rgmii_phy.v",
                 "fpga/zcu106/rtl/fmc_rgmii_mac_lane.v",
+                "fpga/zcu106/rtl/fmc_csr_read_mux.v",
                 "fpga/zcu106/rtl/fmc_sgmii_switch.v",
                 "sim/tb/fmc_rgmii_phy_model.v",
                 "sim/tb/tb_fmc_rgmii_4port.v",
@@ -676,6 +677,7 @@ OPSERO_TESTS = [
                 f"{OPSERO_DATAPATH_ARGS} -s tb_fmc_rgmii_4port "
                 f"-P tb_fmc_rgmii_4port.SWITCH={switch}"
             ),
+            "sim_timeout": 180,
         }
         for mode, switch in (("ENDPOINT", 0), ("SWITCH", 1))
     ],

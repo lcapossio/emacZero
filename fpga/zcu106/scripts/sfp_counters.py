@@ -131,11 +131,12 @@ def eio_session(args, clear):
         eio.close()
 
 
-def mac_session(args, clear, pause=None):
+def mac_session(args, clear, pause=None, base=0):
+    """Read the MAC counters, at CSR offset base (0x100 per four-port lane)."""
     axi = EjtagAxiController(transport(args), chain=4)
 
     def write(addr, data):
-        resp = axi.axi_write(addr, data)
+        resp = axi.axi_write(base + addr, data)
         if resp != 0:
             raise RuntimeError("AXI write to 0x%02x: response %d" % (addr, resp))
 
@@ -146,8 +147,8 @@ def mac_session(args, clear, pause=None):
         if clear:
             for _, addr in MAC_REGS:
                 write(addr, 0)
-        regs = {name: axi.axi_read(addr) for name, addr in MAC_REGS}
-        regs["pause_ctrl"] = axi.axi_read(PAUSE_CTRL)
+        regs = {name: axi.axi_read(base + addr) for name, addr in MAC_REGS}
+        regs["pause_ctrl"] = axi.axi_read(base + PAUSE_CTRL)
         if pause is not None and bool(regs["pause_ctrl"] & 2) != pause:
             raise RuntimeError("PAUSE_CTRL reads 0x%x after the write" % regs["pause_ctrl"])
         return regs

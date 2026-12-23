@@ -87,6 +87,32 @@ class TestFourPortProbe(unittest.TestCase):
         self.assertEqual([call.args[3] for call in probe.call_args_list], [0x1462, 0x1463])
         mac.assert_not_called()
 
+    def test_rgmii_mac_counters_read_at_the_lane_offset(self):
+        phy = {"configured": 1, "fault": 0}
+        link = {"gmii_reset_n": 1, "traffic_ready": 1}
+        for port in range(4):
+            with self.subTest(port=port):
+                args = ["status", "--interface", "rgmii", "--fmc-port", str(port), "--mac"]
+                with (patch.object(sys, "argv", args),
+                      patch.object(status, "read_probe", side_effect=[phy, link]),
+                      patch.object(status, "mac_session", return_value={"rx_bad_frames": 0}) as mac,
+                      contextlib.redirect_stdout(io.StringIO()) as stdout):
+                    self.assertEqual(status.main(), 0)
+
+                self.assertEqual(mac.call_args.args[1:], (False, None, 0x100 * port))
+                self.assertEqual(json.loads(stdout.getvalue())["mac"]["rx_bad_frames"], 0)
+
+    def test_four_port_refuses_counter_clearing_and_sgmii_mac(self):
+        for extra in (["--interface", "rgmii", "--clear-mac"], ["--mac"]):
+            with self.subTest(extra=extra):
+                args = ["status", "--fmc-port", "1", *extra]
+                with (patch.object(sys, "argv", args),
+                      patch.object(status, "mac_session") as mac,
+                      contextlib.redirect_stderr(io.StringIO()),
+                      self.assertRaises(SystemExit)):
+                    status.main()
+                mac.assert_not_called()
+
     def test_learning_switch_decodes_selected_port_counters(self):
         phy_eio = Mock(in_w=512, out_w=1)
         phy_eio.read_inputs.return_value = ((0x1462 << 112) | 0xc6) << 256
