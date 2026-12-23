@@ -156,6 +156,27 @@ class TestFourPortProbe(unittest.TestCase):
                 self.assertEqual(link["switch_tx_frames_low"], 0x12)
                 self.assertEqual(link["rx_clock_seen"], rx_clock_seen)
 
+    def test_rgmii_learning_switch_reads_mac_counters_at_the_lane_offset(self):
+        # The ready P1 words above, moved to P3's probe slots.
+        phy_eio = Mock(in_w=512, out_w=1)
+        phy_eio.read_inputs.return_value = ((0x1452 << 112) | (1 << 6) | 0x6) << 384
+        link_eio = Mock(in_w=640, out_w=1)
+        # Also take the MAC domain out of reset (bit 112).
+        link_eio.read_inputs.return_value = (
+            (0x1483 << 144) | (0x12 << 121) | (3 << 116) | (1 << 112) | (4 << 48)) << 480
+        args = ["status", "--interface", "rgmii", "--fmc-port", "3",
+                "--learning-switch", "--mac"]
+        with (patch.object(sys, "argv", args),
+              patch.object(status, "EioController", side_effect=[phy_eio, link_eio]),
+              patch.object(status, "mac_session", return_value={"rx_bad_frames": 0}) as mac,
+              contextlib.redirect_stdout(io.StringIO()) as stdout):
+            self.assertEqual(status.main(), 0)
+
+        self.assertEqual(mac.call_args.args[1:], (False, None, 0x300))
+        result = json.loads(stdout.getvalue())
+        self.assertEqual(result["link"]["switch_rx_drops"], 4)
+        self.assertEqual(result["mac"]["rx_bad_frames"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

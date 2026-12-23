@@ -778,9 +778,8 @@ python fpga/zcu106/scripts/opsero_sgmii_status.py --interface rgmii --fmc-port 1
 In the endpoint image the MAC counts only frames that pass its destination
 address filter. Frames that fail it, such as multicast or another host's
 unicast flooded by a LAN switch, are counted nowhere, not even as FCS
-errors. Switch ports receive every frame. The switch image's bridge is
-built and simulated but has not run on hardware. Its status read needs
-`--learning-switch --mac`, which has no unit test yet.
+errors. Switch ports receive every frame. In the switch image, read the
+counters with `--learning-switch --mac`.
 
 The `OPSERO-RGMII-4PORT-ENDPOINT` and `OPSERO-RGMII-4PORT-SWITCH`
 simulations drive each lane's MDIO bus from its own PHY model, through
@@ -871,6 +870,21 @@ switch sent 694 frames to P1 and 690 to P3, and the MACs counted 403 and
 or about 415 ± 20 over P1's run of just over 900 s, against the 430
 observed. A frame whose preamble or SFD was damaged would also be counted
 nowhere, so this bounds such losses statistically rather than proving zero.
+
+The switch image ran on the board on 2026-12-23 (same build date). P1 was
+cabled to the LAN switch and P3 straight to a KV260 running Linux without
+an IPv4 address. P0 and P2 had no cable and stayed out of forwarding, and
+their counter reads returned SLVERR. P1 and P3 linked at 1000 Mb/s full
+duplex. The host sent 2000 broadcast frames of 1514 bytes through the LAN
+switch. Over that interval P1 received 2084 frames and P3 sent 2084: the
+test frames plus 84 LAN frames. The host then pinged the KV260's IPv6
+link-local address through the FPGA: 250 of 250 replies, 50 with 32-byte
+and 200 with 1452-byte payloads. P1 sent all 268 frames that P3 received
+from the KV260. P3 sent 565 of the 566 frames P1 received. The frame that
+was not forwarded was not identified. Every MAC error counter stayed at
+zero on both ports. The status script's `--learning-switch --mac` read
+matched these counters. Throughput, and traffic on P0 and P2, have not been
+measured.
 
 ## Files
 
