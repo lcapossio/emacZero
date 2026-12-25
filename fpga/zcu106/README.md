@@ -798,17 +798,28 @@ port, after centering, with the final delay or P1/P3 clock root.
 
 | Port | Endpoint RX | Endpoint TX | Switch RX | Switch TX |
 | --- | --- | --- | --- | --- |
-| P0 | 0.341 / 0.337 ns, 585 ps | 0.185 / 0.184 ns, TXC 97 ps | 0.341 / 0.337 ns, 585 ps | 0.185 / 0.184 ns, TXC 97 ps |
+| P0 | 0.244 / 0.244 ns, 909 ps | 0.185 / 0.184 ns, TXC 97 ps | 0.341 / 0.337 ns, 585 ps | 0.185 / 0.184 ns, TXC 97 ps |
 | P1 | 0.180 / 0.184 ns, root X1Y3 | 0.172 / 0.172 ns, TXC 41 ps | 0.180 / 0.184 ns, root X1Y3 | 0.172 / 0.172 ns, TXC 41 ps |
-| P2 | 0.222 / 0.222 ns, 980 ps | 0.194 / 0.192 ns, TXC 55 ps | 0.247 / 0.246 ns, 885 ps | 0.194 / 0.192 ns, TXC 55 ps |
-| P3 | 0.213 / 0.101 ns, root X1Y5 | 0.201 / 0.199 ns, TXC 153 ps | 0.170 / 0.186 ns, root X1Y4 | 0.201 / 0.199 ns, TXC 153 ps |
+| P2 | 0.247 / 0.246 ns, 885 ps | 0.194 / 0.192 ns, TXC 55 ps | 0.247 / 0.246 ns, 885 ps | 0.194 / 0.192 ns, TXC 55 ps |
+| P3 | 0.170 / 0.186 ns, root X1Y4 | 0.201 / 0.199 ns, TXC 153 ps | 0.170 / 0.186 ns, root X1Y4 | 0.201 / 0.199 ns, TXC 153 ps |
 
-The build picks P1's and P3's roots from trial routes, then routes again. In
-the endpoint image P3's final route at X1Y5 measures 0.213 / 0.101 ns, not
-its trial's 0.123 / 0.264 ns. Its hold margin is the smallest of any port.
+The build picks P1's and P3's roots from trial routes, then routes again.
+The endpoint build that produced the board results below, through
+2026-12-23, routed P3 at X1Y5 with 0.213 / 0.101 ns, P0 at 0.341 / 0.337 ns
+and P2 at 0.222 / 0.222 ns.
 
-The endpoint image meets timing with WNS +0.172 ns and WHS +0.010 ns, and
-the switch image with WNS +0.170 ns and WHS +0.011 ns.
+Both images meet timing with WNS +0.170 ns and WHS +0.011 ns. These worst
+paths are the RGMII input windows, which are fixed by the PHY's timing, not
+by logic depth. RGMII at 1 Gb/s fixes the MAC clock at 125 MHz, and the
+logic inside that clock domain has +1.863 ns of setup slack in the endpoint
+image and +2.549 ns in the switch image.
+
+The endpoint image uses 25,362 LUTs (11%), 23,683 registers (5%) and
+56 block RAM tiles. Before `udp_echo` kept its buffer in LUT RAM it used
+43,660 LUTs and 74,036 registers. The switch image uses 14,005 LUTs, 14,748
+registers and 52 block RAM tiles. The switch's three per-destination copies
+of each ingress ring take 24 of those tiles, and the JTAG debug cores take
+about 3,700 registers in each image.
 
 Board results (2026-12-20, endpoint image with `ip 192.168.1.210`, built
 before the JTAG-AXI bridge was added). Each
@@ -844,7 +855,8 @@ in the FPGA. With P1 and P3 transmitting together at line rate, the switch
 counted 1,000,001 good frames from each port: the 1,000,000 test frames and
 one stats reply.
 
-The image with the bridge (2026-12-23, same address and cabling) passes
+The image with the bridge (2026-12-23, same address and cabling, built
+before the `udp_echo` change) passes
 ping and 20,000-payload echo on P1 and P3. A second 50,000,000-frame soak
 read the MAC counters before and after each port's run.
 
