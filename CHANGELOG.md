@@ -172,6 +172,16 @@ This project does not yet maintain long-lived release branches.
   `GMII_LINE_RATE` in the VHDL `eth_mac_sys`; the VHDL `sfp_lb_tester`,
   `zcu106_top` and `zcu106_top_lb` gain the 2.5G build (`LINE_RATE_2G5`).
   All proven equivalent to the Verilog (see `docs/vhdl_port.md`).
+- **ZCU106 2.5G demo at line rate** (`build_zcu106.tcl 2g5full`,
+  `zcu106_top` `LINE_RATE_2G5 = 2`, Verilog and VHDL): the MAC, the
+  ARP / ping / UDP demo and the JTAG-AXI bridge run on the 312.5 MHz
+  `userclk2`, so the demo is no longer held to 1 Gb/s. On the 2.5G copper
+  SFP link to a PC, host-to-board traffic as fast as the PC sends
+  (1.31 Gb/s) arrives whole: 5,000,000 frames, none lost, also with the
+  board blasting at 2.5G the other way. The PC's receive path cannot take
+  more than about 100-130k frames/s, so board-to-host loss there is the
+  PC's. `sfp_perf_test.py --line-rate 2500` computes rates for it, and the
+  `ZCU106-PERF-2G5` simulation runs the demo at 312.5 MHz.
 
 ### Changed
 
@@ -225,6 +235,15 @@ This project does not yet maintain long-lived release branches.
   board builds use keep their existing ports and parameter defaults (0.5.0 adds
   an ELA `RLE_W` parameter, off by default). fcapz 0.5.0 host tools are
   recommended; 0.4.9 still reads these bitstreams.
+
+- `udp_blast`: `USEC_TICK_CYCLES` is 10 bits wide (was 7), so the iperf2
+  timestamp tick works up to 1023 cycles per microsecond (312 for the
+  ZCU106 demo at 312.5 MHz). Existing values are unchanged. Verilog and
+  VHDL, proven equivalent.
+- `zcu106_eth_demo`: new `CLK_FREQ_HZ` parameter (default 125 MHz) for the
+  MAC's PAUSE and MDIO timing and the blast timestamp tick, and one register
+  stage on the MAC's RX stream ahead of the L3 blocks (one more cycle of
+  receive latency), which lets the demo meet timing at 312.5 MHz.
 
 ### Known issues
 

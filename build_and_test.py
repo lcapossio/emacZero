@@ -1153,6 +1153,25 @@ TESTS = [
         "out": "sim/tb_zcu106_perf.vvp",
         "sim_timeout": 1200,
     },
+    {
+        "name": "ZCU106-PERF-2G5",
+        "srcs": ["rtl/crc32.v", "rtl/async_fifo.v", "rtl/mii_if.v",
+                 "rtl/sync_fifo.v", "rtl/net/csum_calc.v", "rtl/eth_mac_rx.v", "rtl/eth_mac_tx.v",
+                 "rtl/eth_stats.v", "rtl/eth_pause_rx.v", "rtl/eth_pause.v", "rtl/axilite_regs.v", "rtl/mdio_master.v",
+                 "rtl/ddr_output.v", "rtl/ddr_input.v", "rtl/rgmii_if.v", "rtl/gmii_if.v",
+                 "rtl/gmii_cdc.v", "rtl/net/tx_csum_off.v",
+                 "rtl/mii_tx_saf.v", "rtl/eth_mac_sys.v",
+                 "rtl/net/net_rx.v", "rtl/net/icmp_echo.v", "rtl/net/udp_echo.v",
+                 "rtl/net/udp_blast.v", "rtl/net/udp_blast_trigger.v",
+                 "rtl/net/udp_iperf_sink.v", "rtl/net/udp_stats_reply.v",
+                 "fpga/arty_a7/rtl/arp_responder.v",
+                 "fpga/arty_a7/rtl/arty_tx_arbiter.v",
+                 "fpga/zcu106/rtl/zcu106_eth_demo.v",
+                 "sim/tb/tb_zcu106_perf.v"],
+        "out": "sim/tb_zcu106_perf_2g5.vvp",
+        "iverilog_args": "-DZCU106_PERF_2G5",
+        "sim_timeout": 1200,
+    },
 ]
 
 

@@ -356,8 +356,9 @@ What changes from the 1G build:
   JTAG-AXI bridge run on 125 MHz from an MMCM on the 300 MHz user clock;
   the MAC's `gmii_cdc` FIFOs carry frames between the two. The datapath moves
   one byte per system clock, so throughput is capped at about 1 Gb/s in each
-  direction. The [line-rate build](#25g-line-rate-build) runs the MAC at
-  312.5 MHz instead and reaches the full 2.5G.
+  direction. The [`2g5full` build](#25g-demo-at-line-rate-2g5full) (the
+  demo) and the [line-rate build](#25g-line-rate-build) (a traffic test) run
+  the MAC at 312.5 MHz instead and reach the full 2.5G.
 - **No auto-negotiation.** The IP has none at 2.5G (the AN ports are
   removed), so DIP switch 0 has no effect, and the `an-off` and `an-restart`
   tests are skipped. The link partner must also run 2500BASE-X without AN.
@@ -403,7 +404,8 @@ Board to host is limited only by the 1 Gb/s system side. Host to board, the
 PC's frames arrive back to back at 2.5 Gb/s, faster than `gmii_cdc` drains
 its RX FIFO at one byte per 125 MHz cycle; a burst longer than the FIFO
 (16 KB at `MAX_FRAME = 9018`) is cut short and counted in `RX_ERR`, even when
-the average rate is under 1 Gb/s. The line-rate build below has no such limit.
+the average rate is under 1 Gb/s. The [`2g5full` build](#25g-demo-at-line-rate-2g5full)
+has no such limit.
 
 On this link the PCS/PMA also signals GMII carrier extend (`rx_er` high,
 `rx_dv` low, `rxd` = `0x0F`) for one cycle right after some frames, about two
@@ -411,6 +413,44 @@ a second: an analyzer capture showed it after odd-length multicast frames
 from other hosts on the LAN, not after the PC's pings. The MAC ignores
 `rx_er` outside a frame, so no frame is affected, but `sfp_counters.py`'s
 GMII `rx_er` event count includes these.
+
+### 2.5G demo at line rate (2g5full)
+
+`-tclargs 2g5full` (`LINE_RATE_2G5 = 2`; output in `build_zcu106_2g5full/`)
+is the `2g5` build with the MAC, the whole demo and the JTAG-AXI bridge on
+`userclk2` at 312.5 MHz: one clock domain, no MMCM, and `gmii_cdc` no longer
+limits the rate. The demo gets `CLK_FREQ_HZ = 312_500_000`: PAUSE quanta and
+the 1 s blast start delay follow it, and the iperf2 timestamps tick every
+312 cycles (0.16% fast). It is not available with `lb`.
+
+```bash
+vivado -mode batch -source fpga/zcu106/scripts/build_zcu106.tcl -tclargs 2g5full
+vivado -mode batch -source fpga/zcu106/scripts/program_zcu106.tcl -tclargs build_zcu106_2g5full/zcu106_top.bit
+python fpga/zcu106/scripts/sfp_perf_test.py --nic <interface> --line-rate 2500
+```
+
+Timing: WNS +0.043 ns, WHS +0.010 ns (12,412 LUTs, 20,902 registers). One
+register stage on the demo's RX stream was needed: the MAC's RX FIFO reads
+its block RAM unregistered, and `net_rx` compares each byte as it arrives.
+The `ZCU106-PERF-2G5` simulation runs `tb_zcu106_perf` at 312.5 MHz: blasts
+back to back at the 12-byte gap, a line-rate sink, full duplex.
+
+Results with the same copper SFP, switch and PC as above, 2026-12-26:
+
+| | Result |
+|---|---|
+| Link, ping | link and sync up, no PCS events; ping 10/10 at 32 and 1472 bytes |
+| Host to board, unthrottled (1,000,000 frames, host at 1.31 Gb/s) | none lost, 0 MAC RX errors |
+| Host to board, unthrottled (5,000,000 frames) | none lost, 0 MAC RX errors |
+| Full duplex (500,000 frames each way) | host to board none lost while the board blasts at 2.5G; MAC TX 500,004, RX 500,037, 0 errors |
+| Board to host (200,000 frames) | sent in 1.008 s (ideal 0.984 s); the PC received 62% |
+
+The PC cannot show board-to-host at 2.5G, or host-to-board above about
+1.3 Gb/s. Its receive path drops frames above 100-130k frames/s,
+whatever their size: at 200k frames/s it loses about 40% of 512-byte frames
+at 855 Mb/s, the same as 1472-byte frames at 2.5 Gb/s, while below 100k
+frames/s nothing is lost. The board's own counters show every blast frame
+sent, and the `stream` build below shows the MAC at 100% of 2.5G both ways.
 
 ### 2.5G line-rate build
 
@@ -430,8 +470,8 @@ Each side is `sfp_stream_node.v`: an
 for a 32-bit user port on 125 MHz, a generator that sends frames back to back
 and a checker that verifies every frame from the other side: header, length,
 every payload byte, sequence number. Both directions run at once. The ARP /
-ping / UDP-echo demo is not in this build; its L3 blocks do not run at
-312.5 MHz.
+ping / UDP-echo demo is not in this build; the `2g5full` build above runs it
+at 312.5 MHz.
 
 ```bash
 vivado -mode batch -source fpga/zcu106/scripts/build_zcu106.tcl -tclargs stream

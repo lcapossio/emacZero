@@ -16,6 +16,10 @@
 //      at 2.5G, but each MAC moves at most one byte per clk_mac cycle, so
 //      throughput is about 1 Gb/s each way. The PCS/PMA has no
 //      auto-negotiation at 2.5G, so DIP 0 and the EIO AN controls do nothing.
+//   LINE_RATE_2G5 = 2 (2500BASE-X, MAC at line rate): as 1, but clk_mac is
+//      userclk2 (312.5 MHz), so the MAC, the demo and the JTAG-to-AXI bridge
+//      run at the 2.5G line rate in one clock domain, with no MMCM. Built
+//      without the loopback only (build_zcu106.tcl refuses lb with it).
 //
 // GTH reference clock (REFCLK_SI5328, set by build_zcu106.tcl):
 //   0 (default): USER_MGT_SI570 (U56), 156.25 MHz at power-up, Quad 226
@@ -44,8 +48,9 @@
 // The EIO can also switch either laser off, reset the SFP1 core, turn
 // auto-negotiation off or restart it, and reads per-hop GMII frame counters
 // and a userclk2 frequency meter (see the EIO block).
-// REFCLK_SI5328 = 1 with LINE_RATE_2G5 = 1 is not supported (build_zcu106.tcl
-// refuses it): the 2.5G cores are generated for the 156.25 MHz Si570 only.
+// REFCLK_SI5328 = 1 with LINE_RATE_2G5 = 1 or 2 is not supported
+// (build_zcu106.tcl refuses it): the 2.5G cores are generated for the
+// 156.25 MHz Si570 only.
 //
 // Both builds have JTAG access to the MAC's CSRs, for its statistics
 // counters: an fcapz JTAG-to-AXI bridge on USER4. Without the loopback, an
@@ -56,7 +61,8 @@
 
 module zcu106_top #(
     parameter REFCLK_SI5328 = 0,        // 0: USER_MGT_SI570, 1: Si5328
-    parameter LINE_RATE_2G5 = 0         // 0: 1000BASE-X, 1: 2500BASE-X
+    parameter LINE_RATE_2G5 = 0         // 0: 1000BASE-X, 1: 2500BASE-X,
+                                        // 2: 2500BASE-X, MAC at 312.5 MHz
 ) (
     // 300 MHz free-running user clock (Si570)
     input  wire       USER_SI570_SYSCLK_P,
@@ -91,6 +97,7 @@ module zcu106_top #(
 
     localparam [47:0] OUR_MAC = 48'h02_00_00_00_00_01;
     localparam [15:0] UDP_ECHO_PORT = 16'd9999;
+    localparam integer MAC_CLK_HZ = (LINE_RATE_2G5 == 2) ? 312_500_000 : 125_000_000;
 
     // =========================================================================
     // 50 MHz free-running clock: 300 MHz / 6
@@ -120,14 +127,15 @@ module zcu106_top #(
     wire rst50_n = rst50_sync[2];
 
     // =========================================================================
-    // MAC system clock. At 1G it is userclk2 (assigned below the PCS/PMA). At
-    // 2.5G it is 125 MHz from an MMCM on the 300 MHz user clock:
+    // MAC system clock. At 1G and with LINE_RATE_2G5 = 2 it is userclk2
+    // (assigned below the PCS/PMA). With LINE_RATE_2G5 = 1 it is 125 MHz from
+    // an MMCM on the 300 MHz user clock:
     // VCO 300 x 5 = 1500 MHz, / 12 = 125 MHz (a fractional divide must be a
     // multiple of 0.125, so 1200 / 9.6 fails bitgen DRC).
     // =========================================================================
     wire clk_mac;
     wire mac_mmcm_locked;
-    generate if (LINE_RATE_2G5) begin : gen_mac_mmcm
+    generate if (LINE_RATE_2G5 == 1) begin : gen_mac_mmcm
     wire mmcm_fb, mmcm_clk125;
     MMCME4_BASE #(
         .CLKIN1_PERIOD    (3.333),
@@ -343,7 +351,7 @@ module zcu106_top #(
     );
     end endgenerate
 
-    generate if (!LINE_RATE_2G5) begin : gen_clk_mac_1g
+    generate if (LINE_RATE_2G5 != 1) begin : gen_clk_mac_gt
     assign clk_mac = userclk2;
     end endgenerate
 
@@ -442,7 +450,9 @@ module zcu106_top #(
     zcu106_eth_demo #(
         .OUR_MAC        (OUR_MAC),
         .UDP_ECHO_PORT  (UDP_ECHO_PORT),
-        .GMII_LINE_RATE (LINE_RATE_2G5 ? 2500 : 1000)
+        .GMII_LINE_RATE (LINE_RATE_2G5 ? 2500 : 1000),
+        .CLK_FREQ_HZ    (MAC_CLK_HZ),
+        .BLAST_START_DELAY (MAC_CLK_HZ)  // 1 s
     ) u_demo (
         .clk        (clk_mac),
         .rst_n      (rst_mac_n),
@@ -768,7 +778,8 @@ module zcu106_top #(
     // =========================================================================
     // LEDs
     // =========================================================================
-    // Activity: stretch a one-cycle clk_mac pulse to ~67 ms at 125 MHz.
+    // Activity: stretch a one-cycle clk_mac pulse to ~67 ms at 125 MHz
+    // (~27 ms at 312.5 MHz).
 `ifdef ZCU106_SFP1_LB
     wire rx_ev = lb_ok_pulse;
     wire tx_ev = lb_bad_pulse;

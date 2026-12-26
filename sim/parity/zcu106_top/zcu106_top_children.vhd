@@ -696,6 +696,7 @@ entity zcu106_eth_demo is
     generic (
         OUR_MAC           : std_logic_vector(47 downto 0) := x"020000000001";
         UDP_ECHO_PORT     : std_logic_vector(15 downto 0) := x"270F";
+        CLK_FREQ_HZ       : integer := 125000000;
         BLAST_START_DELAY : std_logic_vector(31 downto 0) := x"07735940";
         GMII_LINE_RATE    : integer := 1000
     );
@@ -736,20 +737,22 @@ end entity zcu106_eth_demo;
 architecture standin of zcu106_eth_demo is
     constant G_RATE : std_logic_vector(31 downto 0) :=
         std_logic_vector(to_signed(GMII_LINE_RATE, 32));
-    signal st  : std_logic_vector(196 downto 0);
+    constant G_CLK : std_logic_vector(31 downto 0) :=
+        std_logic_vector(to_signed(CLK_FREQ_HZ, 32));
+    signal st  : std_logic_vector(228 downto 0);
     signal din : std_logic_vector(68 downto 0);
-    signal fp  : std_logic_vector(127 downto 0);
+    signal fp  : std_logic_vector(159 downto 0);
     signal sg  : std_logic_vector(9 downto 0);
 begin
     din <= rst_n & gmii_rxd & gmii_rx_dv & gmii_rx_er &
            s_axi_awaddr & s_axi_awvalid & s_axi_wdata & s_axi_wstrb & s_axi_wvalid &
            s_axi_bready & s_axi_araddr & s_axi_arvalid & s_axi_rready &
            blast_frames_clear;
-    fp  <= G_RATE & OUR_MAC & UDP_ECHO_PORT & BLAST_START_DELAY;
+    fp  <= G_CLK & G_RATE & OUR_MAC & UDP_ECHO_PORT & BLAST_START_DELAY;
     process (clk)
     begin
         if rising_edge(clk) then
-            st <= (st(195 downto 0) & st(196)) xor (din & fp);
+            st <= (st(227 downto 0) & st(228)) xor (din & fp);
         end if;
     end process;
 

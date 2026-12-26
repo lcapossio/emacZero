@@ -70,7 +70,7 @@ The L3 files are listed in `rtl/eth_mac_sys_l3_vhdl.f` (FuseSoC fileset
 | --- | --- | --- |
 | `icmp_echo` | MAX_LEN 12, 15, 20 (production 1480: L4 only) | 10% |
 | `udp_echo` | BUF_SIZE 6, 8 and 16 against a generated golden (see below); BUF_SIZE 8 with LISTEN_PORT 9999 (production 1536: L4 only) | 10% |
-| `udp_blast` | default, START_DELAY_CYCLES 4 / 100M / 125M / 2^32-1, USEC_TICK_CYCLES 125 and 200 | 45% |
+| `udp_blast` | default, START_DELAY_CYCLES 4 / 100M / 125M / 312.5M / 2^32-1, USEC_TICK_CYCLES 125, 312 and 1100 | 45% |
 | `udp_blast_trigger` | default, and all four parameters changed (ports, count, payload) | 10% |
 | `udp_iperf_sink` | LISTEN_PORT 0 (any port) and 5001 | 10% |
 | `udp_stats_reply` | default | 60% |
@@ -83,7 +83,7 @@ The L3 files are listed in `rtl/eth_mac_sys_l3_vhdl.f` (FuseSoC fileset
 | `rgmii_lb_selftest` (Arty) | IDELAY_INIT 0 and 26, children and primitives stood in, on a split-pad model (see below) | 15% |
 | `sfp_lb_tester` (ZCU106) | GMII_LINE_RATE 1000 and 2500, `eth_mac_sys` stood in | 35% |
 | `i2c_init` (ZCU106) | production dividers and delays, defaults, small dividers, zero delays | 30% |
-| `zcu106_top` (ZCU106) | REFCLK_SI5328 0 and 1, and LINE_RATE_2G5=1 (Si570), with and without `ZCU106_SFP1_LB`, children stood in | 10% |
+| `zcu106_top` (ZCU106) | REFCLK_SI5328 0 and 1, and LINE_RATE_2G5=1 (Si570), with and without `ZCU106_SFP1_LB`; LINE_RATE_2G5=2 (Si570) without it; children stood in | 10% |
 
 Vector-typed parameters (`LISTEN_PORT` and the other UDP ports) cannot be set
 from a manifest, and neither can a negative integer, so those values go
@@ -91,8 +91,8 @@ through one-instance wrapper pairs in the module's `sim/parity/` directory, as
 `async_fifo`'s `RAM_STYLE` does.
 
 `udp_blast`'s `START_DELAY_CYCLES` and `USEC_TICK_CYCLES` are `integer`
-generics, where the Verilog has `[31:0]` and `[6:0]` parameters. The VHDL
-takes the value modulo 2^32 (2^7), so a delay of 2^31 cycles or more is
+generics, where the Verilog has `[31:0]` and `[9:0]` parameters. The VHDL
+takes the value modulo 2^32 (2^10), so a delay of 2^31 cycles or more is
 passed as the negative integer with the same 32 bits (2^32-1 is -1).
 
 Not proven, and why:

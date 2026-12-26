@@ -30,7 +30,7 @@ entity udp_blast is
         -- the integer is used, so values >= 2**31 are given as negative
         -- integers (VHDL-93 integers stop at 2**31 - 1).
         START_DELAY_CYCLES : integer := 0;
-        -- Verilog `parameter [6:0]`: only the low 7 bits are used.
+        -- Verilog `parameter [9:0]`: only the low 10 bits are used.
         USEC_TICK_CYCLES   : integer := 100
     );
     port (
@@ -69,7 +69,7 @@ end entity udp_blast;
 architecture rtl of udp_blast is
 
     constant START_DELAY_CYCLES_U : unsigned(31 downto 0) := unsigned(to_signed(START_DELAY_CYCLES, 32));
-    constant USEC_TICK_CYCLES_U   : unsigned(6 downto 0)  := to_unsigned(USEC_TICK_CYCLES mod 128, 7);
+    constant USEC_TICK_CYCLES_U   : unsigned(9 downto 0)  := to_unsigned(USEC_TICK_CYCLES mod 1024, 10);
 
     -- FSM-side AXIS handshake
     signal src_valid : std_logic;
@@ -118,7 +118,7 @@ architecture rtl of udp_blast is
 
     -- iperf2 sequence number (32-bit, wraps)
     signal seq_cnt       : unsigned(31 downto 0);
-    signal usec_tick_cnt : unsigned(6 downto 0);
+    signal usec_tick_cnt : unsigned(9 downto 0);
     signal ts_sec_cnt    : unsigned(31 downto 0);
     signal ts_usec_cnt   : unsigned(31 downto 0);
     signal ts_sec_lat    : unsigned(31 downto 0);

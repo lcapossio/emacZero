@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Leonardo Capossio - bard0 design
 // =============================================================================
-// tb_zcu106_perf.v - ZCU106 demo throughput blocks at 1 Gb/s line rate
+// tb_zcu106_perf.v - ZCU106 demo throughput blocks at line rate
 //
-// zcu106_eth_demo on its GMII bus at 125 MHz, with the testbench as the host:
+// zcu106_eth_demo on its GMII bus at 125 MHz (1 Gb/s), or with
+// ZCU106_PERF_2G5 defined at 312.5 MHz (2.5 Gb/s: GMII_LINE_RATE 2500 and
+// CLK_FREQ_HZ 312.5 MHz, the 2g5full build), with the testbench as the host:
 // it builds and sends frames itself (preamble, IPv4 checksum, FCS) and parses
 // every transmitted frame (FCS, inter-frame gap, iperf2 sequence). Checks:
 //   1. Blast, 1472-byte payload: every frame well formed and in sequence,
@@ -27,7 +29,15 @@
 module tb_zcu106_perf;
 
     reg clk = 1'b0;
+`ifdef ZCU106_PERF_2G5
+    always #1.6 clk = ~clk;                     // 312.5 MHz
+    localparam LINE_RATE = 2500;
+    localparam CLK_HZ    = 312_500_000;
+`else
     always #4 clk = ~clk;                       // 125 MHz
+    localparam LINE_RATE = 1000;
+    localparam CLK_HZ    = 125_000_000;
+`endif
     reg rst_n = 1'b0;
 
     reg  [7:0] rxd   = 8'd0;
@@ -44,7 +54,9 @@ module tb_zcu106_perf;
     wire [31:0] blast_frames;
 
     zcu106_eth_demo #(
-        .BLAST_START_DELAY (32'd0)
+        .BLAST_START_DELAY (32'd0),
+        .GMII_LINE_RATE    (LINE_RATE),
+        .CLK_FREQ_HZ       (CLK_HZ)
     ) dut (
         .clk        (clk),
         .gmii_clk   (clk),

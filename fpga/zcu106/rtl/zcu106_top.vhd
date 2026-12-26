@@ -16,6 +16,10 @@
 --      at 2.5G, but each MAC moves at most one byte per clk_mac cycle, so
 --      throughput is about 1 Gb/s each way. The PCS/PMA has no
 --      auto-negotiation at 2.5G, so DIP 0 and the EIO AN controls do nothing.
+--   LINE_RATE_2G5 = 2 (2500BASE-X, MAC at line rate): as 1, but clk_mac is
+--      userclk2 (312.5 MHz), so the MAC, the demo and the JTAG-to-AXI bridge
+--      run at the 2.5G line rate in one clock domain, with no MMCM. Built
+--      without the loopback only (build_zcu106.tcl refuses lb with it).
 --
 -- GTH reference clock (REFCLK_SI5328, set by build_zcu106.tcl):
 --   0 (default): USER_MGT_SI570 (U56), 156.25 MHz at power-up, Quad 226
@@ -71,7 +75,8 @@ use work.all;
 entity zcu106_top is
     generic (
         REFCLK_SI5328 : integer := 0;       -- 0: USER_MGT_SI570, 1: Si5328
-        LINE_RATE_2G5 : integer := 0        -- 0: 1000BASE-X, 1: 2500BASE-X
+        LINE_RATE_2G5 : integer := 0        -- 0: 1000BASE-X, 1: 2500BASE-X,
+                                            -- 2: 2500BASE-X, MAC at 312.5 MHz
     );
     port (
         -- 300 MHz free-running user clock (Si570)
@@ -323,6 +328,7 @@ architecture rtl of zcu106_top is
         generic (
             OUR_MAC           : std_logic_vector(47 downto 0) := x"020000000001";
             UDP_ECHO_PORT     : std_logic_vector(15 downto 0) := x"270F";      -- 16'd9999
+            CLK_FREQ_HZ       : integer := 125000000;
             BLAST_START_DELAY : std_logic_vector(31 downto 0) := x"07735940";  -- 32'd125_000_000
             GMII_LINE_RATE    : integer := 1000
         );
@@ -372,6 +378,16 @@ architecture rtl of zcu106_top is
         return 1000;
     end function pick_line_rate;
     constant GMII_LINE_RATE : integer := pick_line_rate(LINE_RATE_2G5);
+
+    -- clk_mac frequency: (LINE_RATE_2G5 == 2) ? 312.5 MHz : 125 MHz
+    function pick_mac_clk_hz(r2g5 : integer) return integer is
+    begin
+        if r2g5 = 2 then
+            return 312500000;
+        end if;
+        return 125000000;
+    end function pick_mac_clk_hz;
+    constant MAC_CLK_HZ : integer := pick_mac_clk_hz(LINE_RATE_2G5);
 
     attribute ASYNC_REG : string;
 
@@ -500,12 +516,13 @@ begin
     rst50_n <= rst50_sync(2);
 
     -- =========================================================================
-    -- MAC system clock. At 1G it is userclk2 (assigned below the PCS/PMA). At
-    -- 2.5G it is 125 MHz from an MMCM on the 300 MHz user clock:
+    -- MAC system clock. At 1G and with LINE_RATE_2G5 = 2 it is userclk2
+    -- (assigned below the PCS/PMA). With LINE_RATE_2G5 = 1 it is 125 MHz from
+    -- an MMCM on the 300 MHz user clock:
     -- VCO 300 x 5 = 1500 MHz, / 12 = 125 MHz (a fractional divide must be a
     -- multiple of 0.125, so 1200 / 9.6 fails bitgen DRC).
     -- =========================================================================
-    gen_mac_mmcm : if LINE_RATE_2G5 /= 0 generate
+    gen_mac_mmcm : if LINE_RATE_2G5 = 1 generate
         signal mmcm_fb, mmcm_clk125 : std_logic;
     begin
         u_mac_mmcm : MMCME4_BASE
@@ -539,7 +556,7 @@ begin
             port map (I => mmcm_clk125, O => clk_mac);
     end generate gen_mac_mmcm;
 
-    gen_mac_userclk2 : if LINE_RATE_2G5 = 0 generate
+    gen_mac_userclk2 : if LINE_RATE_2G5 /= 1 generate
         mac_mmcm_locked <= '1';
     end generate gen_mac_userclk2;
 
@@ -714,9 +731,9 @@ begin
             );
     end generate gen_pcs0_1g;
 
-    gen_clk_mac_1g : if LINE_RATE_2G5 = 0 generate
+    gen_clk_mac_gt : if LINE_RATE_2G5 /= 1 generate
         clk_mac <= userclk2;
-    end generate gen_clk_mac_1g;
+    end generate gen_clk_mac_gt;
 
     -- MAC reset: released once the GT is up, userclk2 is running and (at
     -- 2.5G) the MAC clock MMCM is locked. These status bits are each
@@ -813,8 +830,10 @@ begin
     u_demo : zcu106_eth_demo
         generic map (
             OUR_MAC        => OUR_MAC,
-            UDP_ECHO_PORT  => UDP_ECHO_PORT,
-            GMII_LINE_RATE => GMII_LINE_RATE
+            UDP_ECHO_PORT     => UDP_ECHO_PORT,
+            GMII_LINE_RATE    => GMII_LINE_RATE,
+            CLK_FREQ_HZ       => MAC_CLK_HZ,
+            BLAST_START_DELAY => std_logic_vector(to_unsigned(MAC_CLK_HZ, 32))  -- 1 s
         )
         port map (
             clk                => clk_mac,
@@ -931,7 +950,8 @@ begin
     -- =========================================================================
     -- LEDs
     -- =========================================================================
-    -- Activity: stretch a one-cycle clk_mac pulse to ~67 ms at 125 MHz.
+    -- Activity: stretch a one-cycle clk_mac pulse to ~67 ms at 125 MHz
+    -- (~27 ms at 312.5 MHz).
     rx_ev <= demo_rx_frame;
     tx_ev <= demo_tx_frame;
 

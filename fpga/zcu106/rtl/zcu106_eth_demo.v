@@ -17,11 +17,13 @@
 //             datagrams back to the sender (payload: IFG delay, count, port,
 //             payload size; see udp_blast_trigger.v)
 //
-// The MAC system clock and the whole L3 stack run on clk (125 MHz). The GMII
-// side runs on gmii_clk, the PCS/PMA userclk2: 125 MHz at 1G, where it may be
-// the same clock as clk, or 312.5 MHz at 2.5G, where the MAC's gmii_cdc
-// carries frames between the two (throughput is then bounded by clk, about
-// 1 Gb/s each way, while frames go on the wire at 2.5G). The CSRs start at
+// The MAC system clock and the whole L3 stack run on clk (CLK_FREQ_HZ). The
+// GMII side runs on gmii_clk, the PCS/PMA userclk2: 125 MHz at 1G, or
+// 312.5 MHz at 2.5G. clk may be the same clock as gmii_clk (125 MHz at 1G,
+// 312.5 MHz at 2.5G for line rate), or slower, with the MAC's gmii_cdc
+// carrying frames between the two (at 2.5G with clk at 125 MHz, throughput
+// is bounded by clk, about 1 Gb/s each way, while frames go on the wire at
+// 2.5G). The CSRs start at
 // their reset values (TX/RX enabled, 1G, IP 192.168.137.200) and are on the
 // s_axi port, for reading the MAC statistics; tie it off if unused. OUR_MAC
 // sets the address the ARP/ICMP/UDP responders answer with.
@@ -31,13 +33,18 @@
 module zcu106_eth_demo #(
     parameter [47:0] OUR_MAC       = 48'h02_00_00_00_00_01,
     parameter [15:0] UDP_ECHO_PORT = 16'd9999,
+    // clk frequency: 125 MHz, or 312.5 MHz with clk = gmii_clk at 2.5G. Sets
+    // the MAC's PAUSE and MDIO timing and the blast timestamp tick (clk
+    // cycles per microsecond, rounded down: 312 at 312.5 MHz, so the
+    // timestamps run 0.16% fast).
+    parameter CLK_FREQ_HZ = 125_000_000,
     // Cycles from a blast trigger to the first frame. 1 s gives a plain
     // `iperf -u -s` time to start; 0 starts at once.
     parameter [31:0] BLAST_START_DELAY = 32'd125_000_000,
     // Line rate on gmii_clk in Mb/s (1000 or 2500); sets the PAUSE quantum.
     parameter GMII_LINE_RATE = 1000
 ) (
-    input  wire       clk,            // 125 MHz
+    input  wire       clk,            // CLK_FREQ_HZ
     input  wire       rst_n,
 
     // GMII to the PCS/PMA (gmii_clk domain)
@@ -141,14 +148,14 @@ module zcu106_eth_demo #(
     // =========================================================================
     // Ethernet MAC (GMII mode)
     // =========================================================================
-    wire [7:0]  mac_rx_tdata;
-    wire        mac_rx_tvalid, mac_rx_tlast, mac_rx_terror, mac_rx_tsof;
+    wire [7:0]  mac_rxo_tdata;
+    wire        mac_rxo_tvalid, mac_rxo_tlast, mac_rxo_terror, mac_rxo_tsof;
 
     eth_mac_sys #(
         .PHY_INTERFACE   ("GMII"),
         .GMII_LINE_RATE  (GMII_LINE_RATE),
         .MAX_FRAME       (9018),         // jumbo-capable (the old default)
-        .CLK_FREQ_HZ     (125_000_000),
+        .CLK_FREQ_HZ     (CLK_FREQ_HZ),
         .TXRX_EN_AT_RESET(1)             // TX/RX run from reset (the old default)
     ) u_mac_sys (
         .clk            (clk),
@@ -175,12 +182,12 @@ module zcu106_eth_demo #(
         .s_axis_tvalid  (mac_tx_tvalid),
         .s_axis_tready  (mac_tx_tready),
         .s_axis_tlast   (mac_tx_tlast),
-        .m_axis_tdata   (mac_rx_tdata),
-        .m_axis_tvalid  (mac_rx_tvalid),
+        .m_axis_tdata   (mac_rxo_tdata),
+        .m_axis_tvalid  (mac_rxo_tvalid),
         .m_axis_tready  (1'b1),
-        .m_axis_tlast   (mac_rx_tlast),
-        .m_axis_terror  (mac_rx_terror),
-        .m_axis_tsof    (mac_rx_tsof),
+        .m_axis_tlast   (mac_rxo_tlast),
+        .m_axis_terror  (mac_rxo_terror),
+        .m_axis_tsof    (mac_rxo_tsof),
         // MII unused
         .mii_txd        (),
         .mii_tx_en      (),
@@ -220,6 +227,27 @@ module zcu106_eth_demo #(
         .cfg_ip_addr    (cfg_ip_addr),
         .irq            ()
     );
+
+    // One register stage on the RX stream (always ready, so no backpressure
+    // to carry): the MAC's RX FIFO reads its block RAM unregistered, and
+    // net_rx compares each byte as it arrives, which together miss 312.5 MHz.
+    reg  [7:0]  mac_rx_tdata;
+    reg         mac_rx_tvalid, mac_rx_tlast, mac_rx_terror, mac_rx_tsof;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            mac_rx_tdata  <= 8'd0;
+            mac_rx_tvalid <= 1'b0;
+            mac_rx_tlast  <= 1'b0;
+            mac_rx_terror <= 1'b0;
+            mac_rx_tsof   <= 1'b0;
+        end else begin
+            mac_rx_tdata  <= mac_rxo_tdata;
+            mac_rx_tvalid <= mac_rxo_tvalid;
+            mac_rx_tlast  <= mac_rxo_tlast;
+            mac_rx_terror <= mac_rxo_terror;
+            mac_rx_tsof   <= mac_rxo_tsof;
+        end
+    end
 
     assign rx_frame = mac_rx_tvalid && mac_rx_tlast;
     assign tx_frame = mac_tx_tvalid && mac_tx_tready && mac_tx_tlast;
@@ -487,7 +515,7 @@ module zcu106_eth_demo #(
 
     udp_blast #(
         .START_DELAY_CYCLES (BLAST_START_DELAY),
-        .USEC_TICK_CYCLES   (7'd125)            // iperf2 timestamps at 125 MHz
+        .USEC_TICK_CYCLES   (CLK_FREQ_HZ / 1_000_000)  // iperf2 timestamps
     ) u_blast (
         .clk               (clk),
         .rst_n             (rst_n),

@@ -561,6 +561,7 @@ endmodule
 module zcu106_eth_demo #(
     parameter [47:0] OUR_MAC       = 48'h02_00_00_00_00_01,
     parameter [15:0] UDP_ECHO_PORT = 16'd9999,
+    parameter        CLK_FREQ_HZ       = 125_000_000,
     parameter [31:0] BLAST_START_DELAY = 32'd125_000_000,
     parameter        GMII_LINE_RATE    = 1000
 ) (
@@ -598,13 +599,14 @@ module zcu106_eth_demo #(
     // The GMII outputs come from their own register on gmii_clk, so a GMII
     // pin moved to the clk domain (or gmii_clk miswired) diverges.
     localparam [31:0] G_RATE = GMII_LINE_RATE;
-    reg  [196:0] st;
+    localparam [31:0] G_CLK  = CLK_FREQ_HZ;
+    reg  [228:0] st;
     wire [68:0] din = {rst_n, gmii_rxd, gmii_rx_dv, gmii_rx_er,
                        s_axi_awaddr, s_axi_awvalid, s_axi_wdata, s_axi_wstrb, s_axi_wvalid,
                        s_axi_bready, s_axi_araddr, s_axi_arvalid, s_axi_rready,
                        blast_frames_clear};
-    wire [127:0] fp = {G_RATE, OUR_MAC, UDP_ECHO_PORT, BLAST_START_DELAY};
-    always @(posedge clk) st <= {st[195:0], st[196]} ^ {din, fp};
+    wire [159:0] fp = {G_CLK, G_RATE, OUR_MAC, UDP_ECHO_PORT, BLAST_START_DELAY};
+    always @(posedge clk) st <= {st[227:0], st[228]} ^ {din, fp};
 
     reg  [9:0] sg;
     always @(posedge gmii_clk) sg <= {sg[8:0], sg[9]} ^ {gmii_rxd, gmii_rx_dv, gmii_rx_er};
