@@ -40,3 +40,5 @@ rtl/vhdl/gmii_if.vhd
 rtl/vhdl/gmii_cdc.vhd
 rtl/vhdl/tx_csum_off.vhd
 rtl/vhdl/eth_mac_sys.vhd
+# Optional wide user port (axis_wide_cdc) for a MAC on the line byte clock
+rtl/vhdl/axis_wide_cdc.vhd

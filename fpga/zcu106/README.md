@@ -364,7 +364,8 @@ What changes from the 1G build:
 - **PAUSE.** The MACs are built with `GMII_LINE_RATE = 2500`, so a received
   PAUSE quantum is 204.8 ns.
 - **Modules.** 1000BASE-T copper SFPs cannot carry 2500BASE-X. Use fiber
-  modules rated for 2.5G or more.
+  modules rated for 2.5G or more, or a 2.5GBASE-T copper module whose host
+  side is 2500BASE-X (see [results to a host](#25g-results-to-a-host)).
 - The heartbeat LED runs on `userclk2`, so it blinks 2.5 times faster.
 - The loopback EIO reports a 2.5G flag and the `userclk2` meter, which
   `sfp_lb_test.py` checks against 312.5 MHz.
@@ -384,7 +385,32 @@ Loopback results with SFP0 and SFP1 joined by a fiber (Si570 clock):
 
 The `ZCU106-SFP-LB-2G5` simulation runs the loopback with a 312.5 MHz GMII
 clock and checks that a long reply goes out whole at 3.2 ns per byte.
-Throughput to a 2.5G host has not been measured.
+
+### 2.5G results to a host
+
+`2g5` build (no `lb`) on SFP0 with a 2.5GBASE-T copper SFP, through a 2.5G
+switch (flow control off) to a PC with a 2.5G NIC, 2026-12-26:
+
+| | Result |
+|---|---|
+| Link | PCS/PMA link and sync up, no link-down, sync-loss, disparity or not-in-table events |
+| Ping | 10/10 at 32 bytes, 10/10 at 1472 bytes (DF set) |
+| Board to host (`sfp_perf_test.py --tests rx`, 200,000 frames) | 957.1 Mb/s, 100% of the 1 Gb/s cap, none lost |
+| Host to board, unthrottled (host at 1.2-1.4 Gb/s) | 75-90% lost as MAC `RX_ERR` frames, 0 FCS errors |
+| Host to board at `--tx-mbps 900` | 2.5% lost (8.7% with traffic both ways) |
+
+Board to host is limited only by the 1 Gb/s system side. Host to board, the
+PC's frames arrive back to back at 2.5 Gb/s, faster than `gmii_cdc` drains
+its RX FIFO at one byte per 125 MHz cycle; a burst longer than the FIFO
+(16 KB at `MAX_FRAME = 9018`) is cut short and counted in `RX_ERR`, even when
+the average rate is under 1 Gb/s. The line-rate build below has no such limit.
+
+On this link the PCS/PMA also signals GMII carrier extend (`rx_er` high,
+`rx_dv` low, `rxd` = `0x0F`) for one cycle right after some frames, about two
+a second: an analyzer capture showed it after odd-length multicast frames
+from other hosts on the LAN, not after the PC's pings. The MAC ignores
+`rx_er` outside a frame, so no frame is affected, but `sfp_counters.py`'s
+GMII `rx_er` event count includes these.
 
 ### 2.5G line-rate build
 

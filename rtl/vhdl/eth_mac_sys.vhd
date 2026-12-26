@@ -27,6 +27,14 @@
 -- RGMII_SPEEDS other than "10_100") fails elaboration below 125 MHz, and the
 -- PAUSE-quantum and MDC dividers are derived from it.
 --
+-- 2.5G: GMII_LINE_RATE = 2500 marks a GMII build whose media clock runs at
+-- 312.5 MHz (one byte per clock, e.g. a 2500BASE-X PCS/PMA core). The datapath
+-- is unchanged; only the PAUSE quantum (512 bit times = 204.8 ns) differs.
+-- clk still moves one byte per cycle, so wire-rate 2.5G needs clk at
+-- 312.5 MHz too; a slower clk caps throughput at one byte per clk. To keep
+-- the user logic slower and wider, put axis_wide_cdc in front of the AXIS
+-- ports (e.g. 32 bits at 125 MHz).
+--
 -- Vendor DDR / XPM selection comes from emz_target_pkg (one of
 -- rtl/vhdl/target/emz_target_*.vhd), which replaces the Verilog `defines.
 -- =============================================================================
@@ -64,6 +72,9 @@ entity eth_mac_sys is
         -- RGMII speeds to synthesize: "ALL", "1G_ONLY" or "10_100". "10_100"
         -- removes 1G, and with it the 125 MHz clk requirement.
         RGMII_SPEEDS       : string  := "ALL";
+        -- GMII line rate in Mb/s: 1000, or 2500 (GMII only). Sets the PAUSE
+        -- quantum; see header.
+        GMII_LINE_RATE     : integer := 1000;
         MII_DEBUG          : integer := 0;
         -- 0 (default) = CTRL resets with tx_en and rx_en clear: the core neither
         -- sends nor delivers frames until software has programmed the MAC address
@@ -351,6 +362,19 @@ architecture rtl of eth_mac_sys is
     constant PAUSE_DIV_1G   : integer := (P1G_Q + ceil_bit(P1G_R)) mod 2**16;
     constant PAUSE_DIV_100M : integer := (2 * P100M_Q + (2 * P100M_R + 390_624) / 390_625) mod 2**16;
     constant PAUSE_DIV_10M  : integer := (4 * P10M_Q  + (4 * P10M_R  +  78_124) /  78_125) mod 2**16;
+    -- 2.5G: 204.8 ns = ceil(2f / 9765625) (64 at 312.5 MHz, 26 at 125 MHz).
+    -- GMII pins cfg_speed_eff to 00, so the full-rate divider carries it.
+    constant P2G5_Q  : integer := CLK_FREQ_HZ / 9_765_625;
+    constant P2G5_R  : integer := CLK_FREQ_HZ mod 9_765_625;
+    constant PAUSE_DIV_2G5  : integer := (2 * P2G5_Q + (2 * P2G5_R + 9_765_624) / 9_765_625) mod 2**16;
+    function pick_full_div return integer is
+    begin
+        if GMII_LINE_RATE = 2500 then
+            return PAUSE_DIV_2G5;
+        end if;
+        return PAUSE_DIV_1G;
+    end function pick_full_div;
+    constant PAUSE_DIV_FULL : integer := pick_full_div;
 
 begin
 
@@ -541,6 +565,11 @@ begin
         report "EMACZERO_CONFIG_ERROR_1G_needs_CLK_FREQ_HZ_at_least_125MHz_or_RGMII_SPEEDS_10_100"
         severity failure;
 
+    assert (GMII_LINE_RATE = 1000) or
+           ((GMII_LINE_RATE = 2500) and (PHY_INTERFACE = "GMII"))
+        report "EMACZERO_CONFIG_ERROR_GMII_LINE_RATE_must_be_1000_or_2500_with_GMII"
+        severity failure;
+
     -- Automatic PAUSE compares the RX FIFO level with 20-bit thresholds; the
     -- highest usable XOFF is the FIFO's admission watermark (depth - 4).
     assert RX_AXIS_AW <= 19
@@ -549,7 +578,7 @@ begin
 
     u_pause : entity work.eth_pause
         generic map (
-            TICK_DIV_1G   => PAUSE_DIV_1G,
+            TICK_DIV_1G   => PAUSE_DIV_FULL,
             TICK_DIV_100M => PAUSE_DIV_100M,
             TICK_DIV_10M  => PAUSE_DIV_10M,
             LEVEL_W       => RX_AXIS_AW + 1,

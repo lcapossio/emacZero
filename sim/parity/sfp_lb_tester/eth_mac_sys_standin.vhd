@@ -27,6 +27,7 @@ entity eth_mac_sys is
         CDC_RAM_STYLE      : string  := "BLOCK";
         CLK_FREQ_HZ        : integer := 100_000_000;
         RGMII_SPEEDS       : string  := "ALL";
+        GMII_LINE_RATE     : integer := 1000;
         MII_DEBUG          : integer := 0;
         TXRX_EN_AT_RESET   : integer := 0
     );
@@ -118,19 +119,20 @@ architecture standin of eth_mac_sys is
     constant FP_RXC : std_logic_vector(31 downto 0) := std_logic_vector(to_unsigned(RX_CSUM_OFFLOAD, 32));
     constant FP_DBG : std_logic_vector(31 downto 0) := std_logic_vector(to_unsigned(MII_DEBUG, 32));
     constant FP_TXRX : std_logic_vector(31 downto 0) := std_logic_vector(to_unsigned(TXRX_EN_AT_RESET, 32));
+    constant FP_RATE : std_logic_vector(31 downto 0) := std_logic_vector(to_unsigned(GMII_LINE_RATE, 32));
     constant FP_STR : std_logic_vector(7 downto 0)  :=
         b2sl(PHY_INTERFACE = "MII") & b2sl(PHY_INTERFACE = "GMII") &
         b2sl(PHY_INTERFACE = "RGMII") &
         b2sl(CDC_RAM_STYLE = "BLOCK") & b2sl(CDC_RAM_STYLE = "DISTRIBUTED") &
         b2sl(RGMII_SPEEDS = "ALL") & b2sl(RGMII_SPEEDS = "1G_ONLY") &
         b2sl(RGMII_SPEEDS = "10_100");
-    constant GEN_FP : std_logic_vector(263 downto 0) :=
-        FP_TXRX & FP_STR & FP_DBG & FP_RXC & FP_TXC & FP_MCF & FP_AW & FP_CLK & FP_MAX;
+    constant GEN_FP : std_logic_vector(295 downto 0) :=
+        FP_RATE & FP_TXRX & FP_STR & FP_DBG & FP_RXC & FP_TXC & FP_MCF & FP_AW & FP_CLK & FP_MAX;
 
     -- Every input but clk / rst_n, in port order (100 bits)
     signal in_bits : std_logic_vector(99 downto 0);
 
-    signal bb_q : std_logic_vector(363 downto 0);
+    signal bb_q : std_logic_vector(395 downto 0);
 
 begin
 
@@ -148,9 +150,9 @@ begin
         if rst_n = '0' then
             bb_q <= (others => '0');
         elsif rising_edge(clk) then
-            bb_q <= (bb_q(362 downto 0) & bb_q(363)) xor (in_bits & GEN_FP)
-                    xor ((bb_q(149 downto 0) & bb_q(363 downto 150)) and
-                         (bb_q(219 downto 0) & bb_q(363 downto 220)));
+            bb_q <= (bb_q(394 downto 0) & bb_q(395)) xor (in_bits & GEN_FP)
+                    xor ((bb_q(149 downto 0) & bb_q(395 downto 150)) and
+                         (bb_q(219 downto 0) & bb_q(395 downto 220)));
         end if;
     end process;
 

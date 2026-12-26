@@ -48,6 +48,8 @@
 --     1G   : 512 bit-times = 512 ns       =   52 clk cycles (rounded up)
 --     100M :                = 5.12 us     =  512 cycles
 --     10M  :                = 51.2 us     = 5120 cycles
+-- TICK_DIV_1G is the full-rate divider (cfg_speed 00 or 11). On a 2.5G GMII
+-- build eth_mac_sys passes the 2.5G quantum (204.8 ns) in it.
 -- =============================================================================
 
 library ieee;
@@ -72,7 +74,7 @@ entity eth_pause is
 
         -- ---- Configuration / control ----
         our_mac             : in  std_logic_vector(47 downto 0);
-        cfg_speed           : in  std_logic_vector(1 downto 0);   -- 00=1G, 01=100M, 10=10M
+        cfg_speed           : in  std_logic_vector(1 downto 0);   -- 00/11=full rate, 01=100M, 10=10M
         cfg_pause_rx_en     : in  std_logic;                      -- honor incoming PAUSE
         cfg_pause_tx_send   : in  std_logic;                      -- 1-cycle pulse: emit a PAUSE frame
         cfg_pause_tx_quanta : in  std_logic_vector(15 downto 0);  -- quanta value to send
@@ -301,9 +303,10 @@ begin
     -- Pause-quantum tick prescaler (speed-dependent). It restarts when a
     -- PAUSE frame loads the timer, so N quanta always last N full quanta.
     -- ============================================================
-    tick_div <= TICK_DIV_1G_U   when cfg_speed = "00" else
-                TICK_DIV_100M_U when cfg_speed = "01" else
-                TICK_DIV_10M_U;
+    -- 11 is the full-rate code, as in gmii_cdc, so it takes the 1G divider.
+    tick_div <= TICK_DIV_100M_U when cfg_speed = "01" else
+                TICK_DIV_10M_U  when cfg_speed = "10" else
+                TICK_DIV_1G_U;
 
     process (clk, rst_n)
     begin

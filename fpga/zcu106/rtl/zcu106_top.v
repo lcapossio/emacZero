@@ -256,12 +256,13 @@ module zcu106_top #(
     //   [0] run  [1] clear  [2] negative frames  [3] short payloads
     //       (all four go to sfp_lb_tester, which synchronizes them)
     //   [4] SFP1 laser off  [5] SFP1 PCS/PMA reset  [6] AN off (both cores,
-    //   ORed with DIP 0)  [7] AN restart (both, rising edge)  [8] SFP0 laser
+    //   ORed with DIP 0)  [7] AN restart (both, rising edge; 1G only: the
+    //   2500BASE-X core has no AN)  [8] SFP0 laser
     //   off (no effect while J16 forces the laser on)
     (* ASYNC_REG = "TRUE" *) reg [1:0] an_off_sync, an_rst_sync, lb_clr_sync;
     always @(posedge userclk2) begin
         an_off_sync <= {an_off_sync[0], lb_ctrl[6]};
-        an_rst_sync <= {an_rst_sync[0], lb_ctrl[7]};
+        an_rst_sync <= {an_rst_sync[0], (LINE_RATE_2G5 == 0) ? lb_ctrl[7] : 1'b0};
         lb_clr_sync <= {lb_clr_sync[0], lb_ctrl[1]};
     end
     wire an_disable = an_dis_sync[1] | an_off_sync[1];

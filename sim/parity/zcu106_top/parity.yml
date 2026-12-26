@@ -5,12 +5,14 @@
 # loopback build (ZCU106_SFP1_LB defined) against zcu106_top_lb.vhd.
 # Run (needs ghdl + yosys): python <translateHDL>/scripts/parity.py sim/parity/zcu106_top/parity.yml --strict
 #
-# Param sets: the two build_zcu106.tcl configurations, si570
-# (REFCLK_SI5328 = 0) and si5328 (REFCLK_SI5328 = 1).
+# Param sets: the three build_zcu106.tcl configurations, si570
+# (REFCLK_SI5328 = 0), si5328 (REFCLK_SI5328 = 1) and 2g5 (LINE_RATE_2G5 = 1,
+# Si570 only).
 #
 # ASSUMPTIONS - what L2 covers:
 # - Every child is replaced, on both sides, by the stand-ins in
-#   zcu106_top_children.{v,vhd}: IBUFDS, BUFGCE_DIV, pcs_pma_1000basex(_ns),
+#   zcu106_top_children.{v,vhd}: IBUFDS, BUFGCE_DIV, MMCME4_BASE, BUFG,
+#   pcs_pma_1000basex(_ns), pcs_pma_2500basex(_ns),
 #   fcapz_ejtagaxi_xilinxus, fcapz_eio_xilinxus, i2c_init, zcu106_eth_demo and
 #   sfp_lb_tester. L2 covers the top's own logic (reset synchronizers, GT
 #   watchdog, MAC reset, counters, LEDs, ...) and its wiring to and generics
@@ -29,7 +31,7 @@
 #   IIC_SDA and folds 'Z' to a constant. The two tri-state drivers themselves
 #   are checked only by gen_split.py matching them textually on both sides.
 #   L0, L1 and L4 run on the real tops.
-# - The 27-bit watchdog, 22/24-bit frequency meter and 23-bit LED stretch
+# - The 27-bit watchdog, 22/32-bit frequency meter and 23-bit LED stretch
 #   counters keep their real widths and limits (all state pairs by name).
 version: 1
 name: zcu106_top_parity
@@ -79,12 +81,14 @@ formal:
       golden_top: zcu106_top_split
       candidate_top: zcu106_top_split
       param_sets:
-        - {REFCLK_SI5328: 0}
-        - {REFCLK_SI5328: 1}
+        - {REFCLK_SI5328: 0, LINE_RATE_2G5: 0}
+        - {REFCLK_SI5328: 1, LINE_RATE_2G5: 0}
+        - {REFCLK_SI5328: 0, LINE_RATE_2G5: 1}
 
 synth:
   enabled: true
   tolerance_pct: 10.0
   param_sets:
-    - {REFCLK_SI5328: 0}
-    - {REFCLK_SI5328: 1}
+    - {REFCLK_SI5328: 0, LINE_RATE_2G5: 0}
+    - {REFCLK_SI5328: 1, LINE_RATE_2G5: 0}
+    - {REFCLK_SI5328: 0, LINE_RATE_2G5: 1}

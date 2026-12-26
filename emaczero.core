@@ -65,6 +65,7 @@ filesets:
       - rtl/vhdl/gmii_cdc.vhd
       - rtl/vhdl/tx_csum_off.vhd
       - rtl/vhdl/eth_mac_sys.vhd
+      - rtl/vhdl/axis_wide_cdc.vhd
     file_type: vhdlSource-93
 
   rtl_l3:
