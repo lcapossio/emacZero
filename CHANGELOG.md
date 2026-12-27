@@ -150,12 +150,13 @@ This project does not yet maintain long-lived release branches.
   between SFP0 and SFP1 at 100.00% of the 2.5G line rate in both directions
   at once for 1514-, 512- and 60-byte frames, with every frame checked and
   none bad or lost (a 10-minute run at 1514 bytes: 121,917,865 frames each
-  way, bit error rate < 1e-12); timing closes at 312.5 MHz with WNS
+  way, bit error rate < 1.02e-12); timing closes at 312.5 MHz with WNS
   +0.125 ns. New
   simulations `AXIS-WIDE-CDC`, `ETH-MAC-SYS-WIDE-2G5` and `ZCU106-STREAM`.
 - `eth_mac_sys` parameter `GMII_LINE_RATE` (1000, or 2500 with
   `PHY_INTERFACE="GMII"`; anything else fails elaboration). At 2500 the
-  received-PAUSE quantum is 204.8 ns instead of 512 ns. New
+  received-PAUSE quantum is 204.8 ns instead of 512 ns (exact at 312.5 MHz;
+  208 ns at 125 MHz, where the divider rounds 25.6 clocks up to 26). New
   `ETH-MAC-SYS-PAUSE-2G5` runs the PAUSE test at 2500.
 - **2.5G copper SFP to a host.** The `2g5` build on SFP0 with a 2.5GBASE-T
   copper SFP (2500BASE-X host side) and a 2.5G switch reaches a PC at
@@ -244,6 +245,22 @@ This project does not yet maintain long-lived release branches.
   MAC's PAUSE and MDIO timing and the blast timestamp tick, and one register
   stage on the MAC's RX stream ahead of the L3 blocks (one more cycle of
   receive latency), which lets the demo meet timing at 312.5 MHz.
+- ZCU106 stream test (EIO layout 2; rebuild the stream bitstream). The
+  checker in `sfp_stream_node` counts a duplicate or reordered frame in a new
+  `rx_seqerr` instead of letting it cancel an earlier gap in `rx_lost`, and
+  checks the sending node's ID (new `PEER_ID` parameter); a frame that ends
+  on a rate window's last cycle now counts in the next window instead of in
+  neither. `zcu106_stream_top` counts GT / MAC resets on the free-running
+  50 MHz clock, which no reset of the MACs clears. `sfp_stream_test.py` fails
+  a run on any duplicate, reorder or reset, checks that each side sent 99%
+  of line rate over the whole run, prints the bit error rate only for a
+  clean run and with the exact bound, rejects lengths outside 60..1514, and
+  writes nothing to the EIO until the marker and layout show the stream
+  image.
+- `axis_wide_cdc`: the header states its limits. The cut-through GMII
+  transmitter needs the TX FIFO to cover the pointer synchronizers' round
+  trip, which is verified only at the default depth for 4 bytes at 125 MHz
+  against 312.5 MHz; and the two resets must be asserted together.
 
 ### Known issues
 

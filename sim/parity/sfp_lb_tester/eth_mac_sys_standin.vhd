@@ -27,9 +27,9 @@ entity eth_mac_sys is
         CDC_RAM_STYLE      : string  := "BLOCK";
         CLK_FREQ_HZ        : integer := 100_000_000;
         RGMII_SPEEDS       : string  := "ALL";
-        GMII_LINE_RATE     : integer := 1000;
         MII_DEBUG          : integer := 0;
-        TXRX_EN_AT_RESET   : integer := 0
+        TXRX_EN_AT_RESET   : integer := 0;
+        GMII_LINE_RATE     : integer := 1000
     );
     port (
         clk             : in  std_logic;

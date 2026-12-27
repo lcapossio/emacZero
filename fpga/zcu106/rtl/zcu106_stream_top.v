@@ -32,10 +32,13 @@
 //   [511:480] userclk2 cycles per 2^22 clk_50 cycles,
 //   [512] SFP0 GT reset done, [513] SFP1 GT reset done, [514] MAC out of
 //   reset, [515] user clock MMCM locked,
-//   [523:520] layout version 1, [535:524] marker 12'h108.
+//   [523:520] layout version 2, [535:524] marker 12'h108,
+//   [567:536] node 1 RX duplicate / reordered frames, [599:568] node 2's,
+//   [615:600] MAC / user resets since clear (counted on clk_50, so a GT
+//   reset that zeroes every other counter still shows here).
 //
 // LEDs: 0 SFP0 link  1 SFP1 link  2 both GTs reset done  3 node 1 running
-//       4 node 2 running  5 any bad or lost frame since clear  6 MAC out of
+//       4 node 2 running  5 any bad, lost or out-of-order frame since clear  6 MAC out of
 //       reset  7 userclk2 heartbeat
 // Verilog 2001
 // =============================================================================
@@ -262,11 +265,11 @@ module zcu106_stream_top (
     // =========================================================================
     // Stream nodes
     // =========================================================================
-    wire [31:0] n1_tx, n1_good, n1_bad, n1_lost, n1_win;
-    wire [31:0] n2_tx, n2_good, n2_bad, n2_lost, n2_win;
+    wire [31:0] n1_tx, n1_good, n1_bad, n1_lost, n1_seqerr, n1_win;
+    wire [31:0] n2_tx, n2_good, n2_bad, n2_lost, n2_seqerr, n2_win;
     wire [47:0] n1_bytes, n2_bytes;
 
-    sfp_stream_node #(.NODE_ID(8'h01)) u_node1 (
+    sfp_stream_node #(.NODE_ID(8'h01), .PEER_ID(8'h02)) u_node1 (
         .user_clk   (clk_user),
         .user_rst_n (user_rst_n),
         .mac_clk    (userclk2),
@@ -284,11 +287,12 @@ module zcu106_stream_top (
         .rx_good    (n1_good),
         .rx_bad     (n1_bad),
         .rx_lost    (n1_lost),
+        .rx_seqerr  (n1_seqerr),
         .rx_bytes   (n1_bytes),
         .win_bytes  (n1_win)
     );
 
-    sfp_stream_node #(.NODE_ID(8'h02)) u_node2 (
+    sfp_stream_node #(.NODE_ID(8'h02), .PEER_ID(8'h01)) u_node2 (
         .user_clk   (clk_user),
         .user_rst_n (user_rst_n),
         .mac_clk    (userclk2),
@@ -306,6 +310,7 @@ module zcu106_stream_top (
         .rx_good    (n2_good),
         .rx_bad     (n2_bad),
         .rx_lost    (n2_lost),
+        .rx_seqerr  (n2_seqerr),
         .rx_bytes   (n2_bytes),
         .win_bytes  (n2_win)
     );
@@ -355,14 +360,37 @@ module zcu106_stream_top (
     end
 
     // =========================================================================
+    // Reset counter (clk_50): each fall of rst_async_n (a GT, lock or PMA
+    // reset taking the MACs and user logic down) after the first rise. The
+    // EIO clear zeroes it; nothing on userclk2 or clk_user can.
+    // =========================================================================
+    (* ASYNC_REG = "TRUE" *) reg [1:0] clr_sync_50;
+    reg        rst_async_q;
+    reg [15:0] mac_resets;
+    always @(posedge clk_50 or negedge rst50_n) begin
+        if (!rst50_n) begin
+            clr_sync_50 <= 2'b00;
+            rst_async_q <= 1'b0;
+            mac_resets  <= 16'd0;
+        end else begin
+            clr_sync_50 <= {clr_sync_50[0], ctrl[2]};
+            rst_async_q <= rst_async_n;
+            if (clr_sync_50[1])
+                mac_resets <= 16'd0;
+            else if (rst_async_q && !rst_async_n && mac_resets != 16'hFFFF)
+                mac_resets <= mac_resets + 16'd1;
+        end
+    end
+
+    // =========================================================================
     // EIO
     // =========================================================================
     fcapz_eio_xilinxus #(
-        .IN_W  (536),
+        .IN_W  (616),
         .OUT_W (16),
         .CHAIN (3)
     ) u_eio (
-        .probe_in  ({12'h108, 4'd1, 4'd0,
+        .probe_in  ({mac_resets, n2_seqerr, n1_seqerr, 12'h108, 4'd2, 4'd0,
                      user_mmcm_locked, mac_rst_n, lb_gt_resetdone, gt_resetdone,
                      fm_meas, link1_downs, link0_downs, pcs1_status, pcs0_status,
                      n2_win, n2_bytes, n2_lost, n2_bad, n2_good, n2_tx,
@@ -380,7 +408,7 @@ module zcu106_stream_top (
     assign LED[2] = gt_resetdone && lb_gt_resetdone;
     assign LED[3] = ctl_s2[0];
     assign LED[4] = ctl_s2[1];
-    assign LED[5] = (n1_bad | n1_lost | n2_bad | n2_lost) != 32'd0;
+    assign LED[5] = (n1_bad | n1_lost | n1_seqerr | n2_bad | n2_lost | n2_seqerr) != 32'd0;
     assign LED[6] = mac_rst_n;
     assign LED[7] = heartbeat[26];
 

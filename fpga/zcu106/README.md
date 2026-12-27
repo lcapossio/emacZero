@@ -363,7 +363,9 @@ What changes from the 1G build:
   removed), so DIP switch 0 has no effect, and the `an-off` and `an-restart`
   tests are skipped. The link partner must also run 2500BASE-X without AN.
 - **PAUSE.** The MACs are built with `GMII_LINE_RATE = 2500`, so a received
-  PAUSE quantum is 204.8 ns.
+  PAUSE quantum is 204.8 ns with the MAC at 312.5 MHz (`2g5full`, stream)
+  and 208 ns in this build: at 125 MHz the divider rounds 25.6 clocks up
+  to 26.
 - **Modules.** 1000BASE-T copper SFPs cannot carry 2500BASE-X. Use fiber
   modules rated for 2.5G or more, or a 2.5GBASE-T copper module whose host
   side is 2500BASE-X (see [results to a host](#25g-results-to-a-host)).
@@ -468,8 +470,11 @@ Each side is `sfp_stream_node.v`: an
 `eth_mac_sys` on `userclk2` (312.5 MHz as system clock and GMII clocks,
 `GMII_LINE_RATE = 2500`, both checksum offloads built), `rtl/axis_wide_cdc.v`
 for a 32-bit user port on 125 MHz, a generator that sends frames back to back
-and a checker that verifies every frame from the other side: header, length,
-every payload byte, sequence number. Both directions run at once. The ARP /
+and a checker that verifies every frame from the other side: header
+(including the sending node's ID), length, every payload byte, sequence
+number. A gap in the sequence counts as lost frames; a duplicate or
+reordered frame counts separately and cannot cancel a gap. Both directions
+run at once. The ARP /
 ping / UDP-echo demo is not in this build; the `2g5full` build above runs it
 at 312.5 MHz.
 
@@ -483,7 +488,15 @@ python fpga/zcu106/scripts/sfp_stream_test.py --lengths 1514 --seconds 600
 The script runs each frame length for 6 s and reads each checker's byte
 count over a 2.147 s window (2^28 cycles of the 125 MHz clock). Line rate
 for a frame of L bytes (before the FCS) is 312.5 MB/s x L / (L + 24): FCS,
-preamble and the 12-byte gap take the other 24 bytes.
+preamble and the 12-byte gap take the other 24 bytes. A length passes when
+every frame sent arrived good, with none bad, lost, duplicated or
+reordered, each window shows at least 99% of line rate, each side sent at
+least 99% of line rate over the whole run as timed on the host, and no
+link drop or GT / MAC reset happened. A reset zeroes the other counters, so
+the EIO also has a reset count on the free-running 50 MHz clock. The
+script reads the EIO marker and layout before it writes anything, and
+refuses other images (the loopback image uses the same control bits
+differently).
 
 Results, both directions at once (timing: WNS +0.125 ns, WHS +0.010 ns):
 
@@ -495,11 +508,17 @@ Results, both directions at once (timing: WNS +0.125 ns, WHS +0.010 ns):
 
 A 10-minute run at 1514 bytes carried 121,917,865 frames each way at the same
 rate, all good, none lost, no link drops: 2.95e12 frame bits without an
-error, a bit error rate below 1e-12 (95% confidence).
+error, a bit error rate below 1.02e-12 (95% confidence). That count is 600 s
+of line rate (203,186 frames/s), so no reset cut the run short.
+
+These results are from EIO layout 1, before the checker counted duplicates
+and reordering apart from loss and before the reset count and the
+whole-run rate check. The script now needs a layout 2 bitstream: rebuild
+with `-tclargs stream`.
 
 LEDs in this build: 0 SFP0 link, 1 SFP1 link, 2 both GTs reset done,
-3 / 4 side 1 / 2 sending, 5 any bad or lost frame since clear, 6 MACs out of
-reset, 7 heartbeat.
+3 / 4 side 1 / 2 sending, 5 any bad, lost, duplicated or reordered frame
+since clear, 6 MACs out of reset, 7 heartbeat.
 
 ## Si5328 build
 

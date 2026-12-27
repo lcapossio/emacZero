@@ -68,15 +68,15 @@ module eth_mac_sys #(
     // FIFO at gigabit line rate.
     parameter CLK_FREQ_HZ       = 100_000_000,
     parameter RGMII_SPEEDS      = "ALL",  // "ALL" | "1G_ONLY" | "10_100"
-    // GMII line rate in Mb/s: 1000, or 2500 for a 312.5 MHz GMII media clock
-    // (2500BASE-X). Sets the PAUSE quantum only. For 2.5G line rate, run clk
-    // at 312.5 MHz too and put axis_wide_cdc in front of the AXIS ports.
-    parameter GMII_LINE_RATE    = 1000,
     parameter MII_DEBUG         = 0,      // 0 = debug capture/counters off
     // 0 = CTRL resets with tx_en/rx_en clear: no frame is sent or delivered
     // until software has programmed the MAC address and set them. 1 = both
     // set at reset (the pre-0.3 behaviour), for designs with no CPU.
-    parameter TXRX_EN_AT_RESET  = 0
+    parameter TXRX_EN_AT_RESET  = 0,
+    // GMII line rate in Mb/s: 1000, or 2500 for a 312.5 MHz GMII media clock
+    // (2500BASE-X). Sets the PAUSE quantum only. For 2.5G line rate, run clk
+    // at 312.5 MHz too and put axis_wide_cdc in front of the AXIS ports.
+    parameter GMII_LINE_RATE    = 1000
 )(
     input  wire        clk,           // system clock, CLK_FREQ_HZ
     input  wire        rst_n,
@@ -170,8 +170,9 @@ TX/RX, MII / RGMII, MDIO, IRQ) with no demo logic.
 
 ## GMII
 
-`PHY_INTERFACE="GMII"` (`rtl/gmii_if.v`) is 1000 Mbps only, with registered SDR
-I/O and a forwarded GTX_CLK. A tri-speed PHY exposing GMII falls back to 4-bit
+`PHY_INTERFACE="GMII"` (`rtl/gmii_if.v`) runs at 1000 Mbps, or at 2500 Mbps
+with `GMII_LINE_RATE = 2500` behind a 2500BASE-X PCS/PMA (see above), with
+registered SDR I/O and a forwarded GTX_CLK. A tri-speed PHY exposing GMII falls back to 4-bit
 MII at 10/100, which is the `"MII"` mode, so this path pins the internal
 pacing to 1G and ignores the `cfg_speed` field. Its main use is driving a
 vendor 1G PCS/PMA core for SGMII / 1000BASE-X, which presents a GMII bus

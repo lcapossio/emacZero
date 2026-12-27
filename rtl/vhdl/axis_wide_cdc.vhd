@@ -24,6 +24,22 @@
 -- the FIFOs cross USER_BYTES-wide words, so the user side needs a clock of at
 -- least the MAC byte rate / USER_BYTES to keep up. The TX byte output is
 -- registered.
+--
+-- Depth: eth_mac_sys's GMII transmitter is cut-through. Once a frame starts it
+-- needs a byte every MAC clock, and a gap aborts the frame (tx_er). The TX FIFO
+-- has to cover the pointer synchronizers' round trip (two user clocks for a
+-- freed word to show as space, two MAC clocks for its refill to show as data)
+-- on top of the clock ratio, so a user clock just above the minimum or a
+-- shallow FIFO can underrun mid-frame. Verified: the default
+-- FIFO_ADDR_WIDTH = 5 with USER_BYTES = 4 at 125 MHz against 312.5 MHz,
+-- back-to-back frames, no TX checksum offload (ETH-MAC-SYS-WIDE-2G5). Other
+-- depths and ratios are not; a MAC with TX_CSUM_OFFLOAD = 1 buffers whole
+-- frames before sending and does not underrun.
+--
+-- Reset: assert user_rst_n and mac_rst_n together (their releases may
+-- differ). Each FIFO resets its write and read pointers on their own sides,
+-- so resetting one side alone leaves the other pointer where it was, and the
+-- FIFO can replay words already sent or lose words not yet read.
 -- VHDL port of rtl/axis_wide_cdc.v (formally proven equivalent; see sim/parity/).
 -- =============================================================================
 

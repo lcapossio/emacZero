@@ -72,15 +72,15 @@ entity eth_mac_sys is
         -- RGMII speeds to synthesize: "ALL", "1G_ONLY" or "10_100". "10_100"
         -- removes 1G, and with it the 125 MHz clk requirement.
         RGMII_SPEEDS       : string  := "ALL";
-        -- GMII line rate in Mb/s: 1000, or 2500 (GMII only). Sets the PAUSE
-        -- quantum; see header.
-        GMII_LINE_RATE     : integer := 1000;
         MII_DEBUG          : integer := 0;
         -- 0 (default) = CTRL resets with tx_en and rx_en clear: the core neither
         -- sends nor delivers frames until software has programmed the MAC address
         -- and set them. 1 = both set at reset, so TX and RX run without software
         -- (the pre-0.3 behaviour, for designs with no CPU).
-        TXRX_EN_AT_RESET   : integer := 0
+        TXRX_EN_AT_RESET   : integer := 0;
+        -- GMII line rate in Mb/s: 1000, or 2500 (GMII only). Sets the PAUSE
+        -- quantum; see header. Last, so positional instantiations keep working.
+        GMII_LINE_RATE     : integer := 1000
     );
     port (
         clk             : in  std_logic;   -- system clock, CLK_FREQ_HZ

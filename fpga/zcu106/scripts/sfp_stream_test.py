@@ -13,15 +13,23 @@ the other side's frames. Both directions run at once. For each frame length:
 
   - clear, run both generators for --seconds (at least two 2.147 s rate
     windows), read each checker's last window, stop
-  - pass if every frame sent arrived good, none bad or lost, and each
-    direction's window shows at least 99% of the 2.5G line rate for that
-    length: 312.5 MB/s x L / (L + 24), the 24 being FCS, preamble and gap
+  - pass if every frame sent arrived good, none bad, lost, duplicated or
+    reordered; each direction's window shows at least 99% of the 2.5G line
+    rate for that length, 312.5 MB/s x L / (L + 24), the 24 being FCS,
+    preamble and gap; each direction sent at least 99% of that rate over the
+    whole run as timed on the host; and no GT / MAC reset happened (a reset
+    zeroes the other counters, so without these a run cut short by one could
+    still look clean)
+
+Nothing is written to the EIO until the marker and layout show the stream
+bitstream: the loopback image's EIO uses the same control bits differently.
 
     python fpga/zcu106/scripts/sfp_stream_test.py
     python fpga/zcu106/scripts/sfp_stream_test.py --lengths 1514 --seconds 600
 """
 
 import argparse
+import math
 import os
 import sys
 import time
@@ -33,7 +41,7 @@ from fcapz.cli import _chain_shape_kwargs          # noqa: E402
 from fcapz.eio import EioController                 # noqa: E402
 from fcapz.transport import XilinxHwServerTransport  # noqa: E402
 
-MARKER, LAYOUT = 0x108, 1
+MARKER, LAYOUT = 0x108, 2
 WINDOW_S = 2 ** 28 / 125e6             # rate window, 2.147 s
 
 NODE_FIELDS = [("tx", 0, 32), ("good", 32, 32), ("bad", 64, 32), ("lost", 96, 32),
@@ -42,7 +50,9 @@ FIELDS = ([(f"n1_{n}", lsb, w) for n, lsb, w in NODE_FIELDS] +
           [(f"n2_{n}", lsb + 208, w) for n, lsb, w in NODE_FIELDS] +
           [("pcs0", 416, 16), ("pcs1", 432, 16), ("downs0", 448, 16), ("downs1", 464, 16),
            ("uc2", 480, 32), ("rd0", 512, 1), ("rd1", 513, 1), ("mac_up", 514, 1),
-           ("user_locked", 515, 1), ("layout", 520, 4), ("marker", 524, 12)])
+           ("user_locked", 515, 1), ("layout", 520, 4), ("marker", 524, 12),
+           ("n1_seqerr", 536, 32), ("n2_seqerr", 568, 32), ("resets", 600, 16)])
+IN_W = 616
 
 RUN1, RUN2, CLEAR = 1, 2, 4
 
@@ -56,16 +66,27 @@ class Board:
         self.eio.connect()
         self.length = 1514
         self.bits = 0
-        self.write()
+        self.verified = False
+
+    def verify(self):
+        """Read only: True if the board runs the stream bitstream."""
+        if getattr(self.eio, "in_w", IN_W) < IN_W:
+            return False
+        s = self.read()
+        self.verified = s["marker"] == MARKER and s["layout"] == LAYOUT
+        return self.verified
 
     def close(self):
         try:
-            self.bits = 0
-            self.write()
+            if self.verified:
+                self.bits = 0
+                self.write()
         finally:
             self.eio.close()
 
     def write(self):
+        if not self.verified:
+            raise RuntimeError("EIO write before the stream bitstream was verified")
         self.eio.write_outputs(self.bits | (self.length << 3))
 
     def read(self):
@@ -93,6 +114,9 @@ def main():
     ap.add_argument("--tap", default="xczu7.tap")
     a = ap.parse_args()
     lengths = [int(x) for x in a.lengths.split(",") if x.strip()]
+    bad = [n for n in lengths if not 60 <= n <= 1514]
+    if bad or not lengths:
+        ap.error(f"--lengths must be 60..1514, got {a.lengths}")
     seconds = max(a.seconds, 2 * WINDOW_S + 0.5)
 
     results = []
@@ -103,10 +127,14 @@ def main():
 
     b = Board(a.host, a.port, a.tap)
     try:
-        s = b.read()
         print("== links")
-        check("stream bitstream", s["marker"] == MARKER and s["layout"] == LAYOUT,
-              f"marker 0x{s['marker']:03X} layout {s['layout']}")
+        ok = b.verify()
+        s = b.read() if getattr(b.eio, "in_w", IN_W) >= IN_W else None
+        check("stream bitstream (layout 2)", ok,
+              f"marker 0x{s['marker']:03X} layout {s['layout']}" if s else "EIO too narrow")
+        if not ok:
+            return 1
+        b.write()
         uc2 = s["uc2"] / (2 ** 22 / 50e6) / 1e6
         check("userclk2 at 312.5 MHz", abs(uc2 - 312.5) < 0.5, f"{uc2:.3f} MHz")
         check("both GTs reset done, MACs out of reset",
@@ -126,12 +154,15 @@ def main():
             time.sleep(0.05)
             b.set(CLEAR, False)
             b.set(RUN1 | RUN2)
+            t0 = time.monotonic()
             time.sleep(seconds)
             s = b.read()                       # windows closed while running
+            t1 = time.monotonic()
             b.set(RUN1 | RUN2, False)
             time.sleep(0.2)                    # in-flight frames arrive
             f = b.read()
             exp = line_rate(length)
+            first = len(results)
             for n, peer in (("n1", "n2"), ("n2", "n1")):
                 rate = s[f"{n}_win"] / WINDOW_S
                 gbps = rate * 8 / 1e9
@@ -143,16 +174,27 @@ def main():
                       f"{100 * rate / exp:.2f}% of line rate)")
                 check(f"{direction}: every frame good",
                       f[f"{n}_good"] == f[f"{peer}_tx"] and f[f"{n}_bad"] == 0
-                      and f[f"{n}_lost"] == 0 and f[f"{peer}_tx"] > 0,
+                      and f[f"{n}_lost"] == 0 and f[f"{n}_seqerr"] == 0
+                      and f[f"{peer}_tx"] > 0,
                       f"sent {f[f'{peer}_tx']}, good {f[f'{n}_good']}, "
-                      f"bad {f[f'{n}_bad']}, lost {f[f'{n}_lost']}")
-            bits = 8 * (f["n1_bytes"] + f["n2_bytes"])
-            clean = not any(f[k] for k in ("n1_bad", "n1_lost", "n2_bad", "n2_lost"))
-            if bits and clean:
-                print(f"  INFO: {bits:.3g} frame bits error-free: bit error rate "
-                      f"< {3 / bits:.2g} (95% confidence)")
+                      f"bad {f[f'{n}_bad']}, lost {f[f'{n}_lost']}, "
+                      f"duplicate / reordered {f[f'{n}_seqerr']}")
+                # Over the whole run, not one window: a reset part-way through
+                # restarts the counters and leaves too few frames for the time.
+                want = 0.99 * exp / length * (t1 - t0)
+                check(f"{direction}: sent at least 99% of line rate over the run",
+                      f[f"{peer}_tx"] >= want,
+                      f"{f[f'{peer}_tx']} frames in {t1 - t0:.1f} s "
+                      f"(want {want:.0f})")
             check("no link drops", f["downs0"] == 0 and f["downs1"] == 0,
                   f"{f['downs0']} / {f['downs1']}")
+            check("no GT / MAC reset during the run", f["resets"] == 0,
+                  f"{f['resets']} reset(s)")
+            bits = 8 * (f["n1_bytes"] + f["n2_bytes"])
+            if bits and all(results[first:]):
+                # Zero errors in n bits: the 95% upper bound is -ln(0.05) / n.
+                print(f"  INFO: {bits:.3g} frame bits error-free: bit error rate "
+                      f"< {-math.log(0.05) / bits:.3g} (95% confidence)")
     finally:
         b.close()
 

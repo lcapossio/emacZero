@@ -13,10 +13,13 @@
 //   [0..5] FF:FF:FF:FF:FF:FF  [6..11] 02:00:00:00:00:NODE_ID
 //   [12..13] 0x88B5  [14..17] sequence number (big endian)
 //   [18..19] len (big endian)  [20..] byte i = (i + seq) & 0xFF
-// The checker takes a frame as good when its header, length field, actual
-// length and every payload byte match and it has no terror. Its sequence
-// number should be the last one plus 1; a jump counts the missing frames as
-// lost (the first frame after a clear sets the reference). A frame that is
+// The checker takes a frame as good when its header (with PEER_ID as the
+// source MAC's last byte), length field, actual length and every payload byte
+// match and it has no terror. Its sequence number should be the last one plus
+// 1; a jump forward counts the missing frames as lost (the first frame after
+// a clear sets the reference). A sequence number at or behind the expected
+// one (a duplicate or a reordered frame) counts in rx_seqerr and leaves the
+// expected number alone, so it cannot cancel an earlier gap. A frame that is
 // not good counts as bad and takes up the next sequence number, so a damaged
 // frame that still arrives is bad, not also lost.
 //
@@ -24,12 +27,14 @@
 // the generator sends back to back; when it drops, the frame in progress
 // finishes. clear zeroes the counters and the sequence numbers.
 // The rate meter counts good bytes over each 2^WIN_BITS user_clk cycles
-// (2^28: 2.147 s at 125 MHz) and holds the last complete window.
+// (2^28: 2.147 s at 125 MHz) and holds the last complete window; a frame
+// that completes on the window's last cycle counts in the next window.
 // Verilog 2001
 // =============================================================================
 
 module sfp_stream_node #(
     parameter [7:0] NODE_ID = 8'h01,
+    parameter [7:0] PEER_ID = 8'h02,     // NODE_ID of the node sending to this one
     parameter WIN_BITS = 28              // rate window = 2^WIN_BITS user_clk
 )(
     input  wire        user_clk,
@@ -54,6 +59,7 @@ module sfp_stream_node #(
     output reg  [31:0] rx_good,
     output reg  [31:0] rx_bad,
     output reg  [31:0] rx_lost,
+    output reg  [31:0] rx_seqerr,        // duplicate or reordered good frames
     output reg  [47:0] rx_bytes,         // bytes of good frames, before FCS
     output reg  [31:0] win_bytes         // good bytes in the last window
 );
@@ -275,9 +281,10 @@ module sfp_stream_node #(
             if (bi >= 11'd14 && bi <= 11'd19) begin
                 lane_ok[k] = 1'b1;
             end else begin
-                exp_b = (bi < 11'd14) ? fbyte(bi, 32'd0, 11'd0) : (bi[7:0] + seq_now[7:0]);
-                // Source MAC byte 11 is the other node's ID: accept any.
-                lane_ok[k] = !m_tkeep[k] || (bi == 11'd11) || (m_tdata[8*k +: 8] == exp_b);
+                // Source MAC byte 11 is the sending node's ID: PEER_ID.
+                exp_b = (bi == 11'd11) ? PEER_ID :
+                        (bi < 11'd14)  ? fbyte(bi, 32'd0, 11'd0) : (bi[7:0] + seq_now[7:0]);
+                lane_ok[k] = !m_tkeep[k] || (m_tdata[8*k +: 8] == exp_b);
             end
         end
     end
@@ -287,6 +294,12 @@ module sfp_stream_node #(
     wire [10:0] frame_len  = c_pos + beat_bytes;
     wire        frame_good = c_ok && (&lane_ok) && !m_terror &&
                              (frame_len == lenf_now) && (frame_len >= 11'd60);
+
+    // A good frame completes on this beat (it counts in the rate window).
+    wire        good_done  = m_tvalid && m_tlast && !clear && frame_good;
+    // Sequence number distance from the expected one: below 2^31 is a jump
+    // forward (that many frames lost), from 2^31 a duplicate or reorder.
+    wire [31:0] seq_gap    = seq_now - c_next;
 
     // Rate window
     reg [WIN_BITS-1:0] win_cnt;
@@ -303,6 +316,7 @@ module sfp_stream_node #(
             rx_good   <= 32'd0;
             rx_bad    <= 32'd0;
             rx_lost   <= 32'd0;
+            rx_seqerr <= 32'd0;
             rx_bytes  <= 48'd0;
             win_cnt   <= {WIN_BITS{1'b0}};
             win_acc   <= 32'd0;
@@ -311,7 +325,9 @@ module sfp_stream_node #(
             win_cnt <= win_cnt + 1'b1;
             if (&win_cnt) begin
                 win_bytes <= win_acc;
-                win_acc   <= 32'd0;
+                win_acc   <= good_done ? {21'd0, frame_len} : 32'd0;
+            end else if (good_done) begin
+                win_acc   <= win_acc + frame_len;
             end
 
             if (clear) begin
@@ -319,6 +335,7 @@ module sfp_stream_node #(
                 rx_good  <= 32'd0;
                 rx_bad   <= 32'd0;
                 rx_lost  <= 32'd0;
+                rx_seqerr <= 32'd0;
                 rx_bytes <= 48'd0;
             end
 
@@ -330,12 +347,14 @@ module sfp_stream_node #(
                         if (frame_good) begin
                             rx_good  <= rx_good + 32'd1;
                             rx_bytes <= rx_bytes + frame_len;
-                            if (!(&win_cnt))
-                                win_acc <= win_acc + frame_len;
-                            if (c_synced && seq_now != c_next)
-                                rx_lost <= rx_lost + (seq_now - c_next);
                             c_synced <= 1'b1;
-                            c_next   <= seq_now + 32'd1;
+                            if (!c_synced || !seq_gap[31]) begin
+                                if (c_synced)
+                                    rx_lost <= rx_lost + seq_gap;
+                                c_next <= seq_now + 32'd1;
+                            end else begin
+                                rx_seqerr <= rx_seqerr + 32'd1;
+                            end
                         end else begin
                             // A bad frame takes up one sequence number.
                             rx_bad <= rx_bad + 32'd1;

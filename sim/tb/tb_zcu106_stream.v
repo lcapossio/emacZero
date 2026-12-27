@@ -13,6 +13,11 @@
 //   3. One byte flipped on the wire to node 2: that frame is lost (FCS) or
 //      bad, nothing else is.
 //   4. After stop, each node received exactly what the other sent.
+//   5. Node 1's last frame replayed on the wire to node 2: one duplicate in
+//      rx_seqerr, nothing lost or bad, and the stream after it still counts
+//      no loss.
+//   Throughout: a third, receive-only node with PEER_ID 3 watches node 2's
+//   RX wire and takes every frame as bad (wrong source node).
 // Verilog 2001
 // =============================================================================
 `timescale 1ns / 1ps
@@ -33,32 +38,60 @@ module tb_zcu106_stream;
     reg  [7:0] r1 = 0, r2 = 0;
     reg        dv1 = 0, dv2 = 0, rer1 = 0, rer2 = 0;
     reg  [11:0] wpos2 = 0;
+    // Node 1's last frame on the wire (preamble to FCS), for replay to node 2
+    reg  [7:0]  cap [0:2047];
+    reg  [11:0] cap_pos = 0, cap_len = 0;
+    reg         inj = 1'b0;
+    reg  [11:0] inj_pos = 0;
     always @(posedge mclk) begin
-        r2 <= t1 ^ ((flip && wpos2 == 12'd100) ? 8'h04 : 8'h00);
-        dv2 <= e1; rer2 <= er1;
+        if (e1) begin
+            cap[cap_pos] <= t1;
+            cap_pos <= cap_pos + 12'd1;
+        end else if (cap_pos != 12'd0) begin
+            cap_len <= cap_pos;
+            cap_pos <= 12'd0;
+        end
+        if (inj) begin
+            r2 <= cap[inj_pos]; dv2 <= (inj_pos < cap_len); rer2 <= 1'b0;
+            inj_pos <= inj_pos + 12'd1;
+        end else begin
+            r2 <= t1 ^ ((flip && wpos2 == 12'd100) ? 8'h04 : 8'h00);
+            dv2 <= e1; rer2 <= er1;
+            inj_pos <= 12'd0;
+        end
         wpos2 <= e1 ? wpos2 + 12'd1 : 12'd0;
         r1 <= t2; dv1 <= e2; rer1 <= er2;
     end
 
-    wire [31:0] n1_tx, n1_good, n1_bad, n1_lost, n1_win;
-    wire [31:0] n2_tx, n2_good, n2_bad, n2_lost, n2_win;
+    wire [31:0] n1_tx, n1_good, n1_bad, n1_lost, n1_seqerr, n1_win;
+    wire [31:0] n2_tx, n2_good, n2_bad, n2_lost, n2_seqerr, n2_win;
+    wire [31:0] n3_good, n3_bad;
     wire [47:0] n1_bytes, n2_bytes;
 
-    sfp_stream_node #(.NODE_ID(8'h01), .WIN_BITS(16)) u_n1 (
+    sfp_stream_node #(.NODE_ID(8'h01), .PEER_ID(8'h02), .WIN_BITS(16)) u_n1 (
         .user_clk (uclk), .user_rst_n (rst_n), .mac_clk (mclk), .mac_rst_n (rst_n),
         .run (run1), .clear (clear), .len (len),
         .gmii_txd (t1), .gmii_tx_en (e1), .gmii_tx_er (er1),
         .gmii_rxd (r1), .gmii_rx_dv (dv1), .gmii_rx_er (rer1),
         .tx_frames (n1_tx), .rx_good (n1_good), .rx_bad (n1_bad), .rx_lost (n1_lost),
-        .rx_bytes (n1_bytes), .win_bytes (n1_win)
+        .rx_seqerr (n1_seqerr), .rx_bytes (n1_bytes), .win_bytes (n1_win)
     );
-    sfp_stream_node #(.NODE_ID(8'h02), .WIN_BITS(16)) u_n2 (
+    sfp_stream_node #(.NODE_ID(8'h02), .PEER_ID(8'h01), .WIN_BITS(16)) u_n2 (
         .user_clk (uclk), .user_rst_n (rst_n), .mac_clk (mclk), .mac_rst_n (rst_n),
         .run (run2), .clear (clear), .len (len),
         .gmii_txd (t2), .gmii_tx_en (e2), .gmii_tx_er (er2),
         .gmii_rxd (r2), .gmii_rx_dv (dv2), .gmii_rx_er (rer2),
         .tx_frames (n2_tx), .rx_good (n2_good), .rx_bad (n2_bad), .rx_lost (n2_lost),
-        .rx_bytes (n2_bytes), .win_bytes (n2_win)
+        .rx_seqerr (n2_seqerr), .rx_bytes (n2_bytes), .win_bytes (n2_win)
+    );
+    // Receive-only, expecting frames from a node 3 that does not exist
+    sfp_stream_node #(.NODE_ID(8'h04), .PEER_ID(8'h03), .WIN_BITS(16)) u_n3 (
+        .user_clk (uclk), .user_rst_n (rst_n), .mac_clk (mclk), .mac_rst_n (rst_n),
+        .run (1'b0), .clear (clear), .len (len),
+        .gmii_txd (), .gmii_tx_en (), .gmii_tx_er (),
+        .gmii_rxd (r2), .gmii_rx_dv (dv2), .gmii_rx_er (rer2),
+        .tx_frames (), .rx_good (n3_good), .rx_bad (n3_bad), .rx_lost (),
+        .rx_seqerr (), .rx_bytes (), .win_bytes ()
     );
 
     integer pass_cnt = 0, fail_cnt = 0;
@@ -127,6 +160,10 @@ module tb_zcu106_stream;
               n2_good == n1_tx && n1_good == n2_tx && n1_bad == 0 && n2_bad == 0 &&
               n1_lost == 0 && n2_lost == 0 && n1_tx > 100);
         check("1514-byte frames: byte counts", n2_bytes == n1_tx * 1514 && n1_bytes == n2_tx * 1514);
+        check("1514-byte frames: no duplicates or reordering",
+              n1_seqerr == 0 && n2_seqerr == 0);
+        check("wrong source node: every frame bad at a PEER_ID 3 checker",
+              n3_good == 0 && n3_bad == n1_tx);
 
         // ---- 2. 60-byte frames ----
         len = 11'd60;
@@ -162,6 +199,27 @@ module tb_zcu106_stream;
         check("corrupted frame: node 1 unaffected",
               n1_good == n2_tx && n1_bad == 0 && n1_lost == 0);
 
+        // ---- 5. node 1's last frame replayed to node 2 ----
+        len = 11'd512;
+        do_clear;
+        run1 = 1'b1;
+        repeat (2000) @(posedge uclk);
+        stop_and_drain;
+        @(posedge mclk); inj = 1'b1;
+        repeat (cap_len + 40) @(posedge mclk);
+        inj = 1'b0;
+        repeat (500) @(posedge uclk);
+        $display("  replay: node 2 good %0d bad %0d lost %0d seqerr %0d of %0d sent (+1 replayed)",
+                 n2_good, n2_bad, n2_lost, n2_seqerr, n1_tx);
+        check("replayed frame: one duplicate, none lost or bad",
+              n2_seqerr == 1 && n2_lost == 0 && n2_bad == 0 && n2_good == n1_tx + 1 &&
+              cap_len > 500);
+        run1 = 1'b1;
+        repeat (2000) @(posedge uclk);
+        stop_and_drain;
+        check("replayed frame: the stream after it still loses nothing",
+              n2_seqerr == 1 && n2_lost == 0 && n2_bad == 0 && n2_good == n1_tx + 1);
+
         if (fail_cnt == 0) begin
             $display("PASS: %0d tests passed", pass_cnt);
             $display("ALL TESTS PASSED");
@@ -172,7 +230,7 @@ module tb_zcu106_stream;
     end
 
     initial begin
-        #20_000_000;
+        #30_000_000;
         $display("FAIL: timeout");
         $finish;
     end

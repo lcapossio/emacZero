@@ -33,16 +33,17 @@
 module zcu106_eth_demo #(
     parameter [47:0] OUR_MAC       = 48'h02_00_00_00_00_01,
     parameter [15:0] UDP_ECHO_PORT = 16'd9999,
+    // Cycles from a blast trigger to the first frame. 1 s gives a plain
+    // `iperf -u -s` time to start; 0 starts at once.
+    parameter [31:0] BLAST_START_DELAY = 32'd125_000_000,
+    // New parameters go last, so positional instantiations keep working.
+    // Line rate on gmii_clk in Mb/s (1000 or 2500); sets the PAUSE quantum.
+    parameter GMII_LINE_RATE = 1000,
     // clk frequency: 125 MHz, or 312.5 MHz with clk = gmii_clk at 2.5G. Sets
     // the MAC's PAUSE and MDIO timing and the blast timestamp tick (clk
     // cycles per microsecond, rounded down: 312 at 312.5 MHz, so the
     // timestamps run 0.16% fast).
-    parameter CLK_FREQ_HZ = 125_000_000,
-    // Cycles from a blast trigger to the first frame. 1 s gives a plain
-    // `iperf -u -s` time to start; 0 starts at once.
-    parameter [31:0] BLAST_START_DELAY = 32'd125_000_000,
-    // Line rate on gmii_clk in Mb/s (1000 or 2500); sets the PAUSE quantum.
-    parameter GMII_LINE_RATE = 1000
+    parameter CLK_FREQ_HZ = 125_000_000
 ) (
     input  wire       clk,            // CLK_FREQ_HZ
     input  wire       rst_n,

@@ -335,9 +335,9 @@ architecture rtl of zcu106_top_split is
         generic (
             OUR_MAC           : std_logic_vector(47 downto 0) := x"020000000001";
             UDP_ECHO_PORT     : std_logic_vector(15 downto 0) := x"270F";      -- 16'd9999
-            CLK_FREQ_HZ       : integer := 125000000;
             BLAST_START_DELAY : std_logic_vector(31 downto 0) := x"07735940";  -- 32'd125_000_000
-            GMII_LINE_RATE    : integer := 1000
+            GMII_LINE_RATE    : integer := 1000;
+            CLK_FREQ_HZ       : integer := 125000000
         );
         port (
             clk                : in  std_logic;

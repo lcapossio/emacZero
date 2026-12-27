@@ -47,9 +47,9 @@ module eth_mac_sys #(
     parameter CDC_RAM_STYLE     = "BLOCK",
     parameter CLK_FREQ_HZ       = 100_000_000,
     parameter RGMII_SPEEDS      = "ALL",
-    parameter GMII_LINE_RATE    = 1000,
     parameter MII_DEBUG         = 0,
-    parameter TXRX_EN_AT_RESET  = 0
+    parameter TXRX_EN_AT_RESET  = 0,
+    parameter GMII_LINE_RATE    = 1000
 )(
     input  wire        clk,
     input  wire        rst_n,

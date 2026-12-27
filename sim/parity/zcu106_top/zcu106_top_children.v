@@ -561,9 +561,9 @@ endmodule
 module zcu106_eth_demo #(
     parameter [47:0] OUR_MAC       = 48'h02_00_00_00_00_01,
     parameter [15:0] UDP_ECHO_PORT = 16'd9999,
-    parameter        CLK_FREQ_HZ       = 125_000_000,
     parameter [31:0] BLAST_START_DELAY = 32'd125_000_000,
-    parameter        GMII_LINE_RATE    = 1000
+    parameter        GMII_LINE_RATE    = 1000,
+    parameter        CLK_FREQ_HZ       = 125_000_000
 ) (
     input  wire        clk,
     input  wire        rst_n,
