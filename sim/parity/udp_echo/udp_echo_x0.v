@@ -81,6 +81,24 @@ module udp_echo_x0 #(
     reg [15:0]           reply_dst_port;   // = original src port
     reg [15:0]           reply_src_port;   // = original dst port
 
+    // While the TX FSM is replying, drop incoming UDP - the single buffer
+    // would otherwise be clobbered mid-transmit. Drains the input by counting
+    // bytes and then advancing on tlast.
+    wire rx_drop = reply_active || pkt_ready ||
+                   ((rx_cnt == {(ADDR_W+1){1'b0}}) &&
+                    (LISTEN_PORT != 16'd0) &&
+                    (udp_rx_dst_port != LISTEN_PORT)) ||
+                   ((rx_cnt != {(ADDR_W+1){1'b0}}) && !rx_accept);
+    wire rx_store = udp_rx_valid && !rx_drop && (rx_cnt < BUF_SIZE[ADDR_W:0]);
+
+    // The buffer has no reset and one read port (the TX byte), so it maps to
+    // distributed RAM. Written from the reset block, it was built from
+    // BUF_SIZE * 8 flip-flops.
+    always @(posedge clk) begin
+        if (rx_store)
+            udp_buf[rx_cnt[ADDR_W-1:0]] <= udp_rx_data;
+    end
+
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             rx_cnt         <= {(ADDR_W+1){1'b0}};
@@ -94,26 +112,17 @@ module udp_echo_x0 #(
         end else begin
             pkt_ready <= 1'b0;
 
-            // While the TX FSM is replying, drop incoming UDP — the single
-            // buffer would otherwise be clobbered mid-transmit. Drains the
-            // input by counting bytes and then advancing on tlast.
             if (udp_rx_valid) begin
                 if (rx_cnt == {(ADDR_W+1){1'b0}})
                     rx_accept <= (LISTEN_PORT == 16'd0) ||
                                  (udp_rx_dst_port == LISTEN_PORT);
 
-                if (reply_active || pkt_ready ||
-                    ((rx_cnt == {(ADDR_W+1){1'b0}}) &&
-                     (LISTEN_PORT != 16'd0) &&
-                     (udp_rx_dst_port != LISTEN_PORT)) ||
-                    ((rx_cnt != {(ADDR_W+1){1'b0}}) && !rx_accept)) begin
+                if (rx_drop) begin
                     if (udp_rx_last) begin
                         rx_cnt <= {(ADDR_W+1){1'b0}};
                         rx_accept <= 1'b0;
                     end
                 end else begin
-                    if (rx_cnt < BUF_SIZE[ADDR_W:0])
-                        udp_buf[rx_cnt[ADDR_W-1:0]] <= udp_rx_data;
                     rx_cnt <= rx_cnt + 1'b1;
 
                     if (udp_rx_last) begin
