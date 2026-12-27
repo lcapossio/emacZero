@@ -127,6 +127,13 @@ This project does not yet maintain long-lived release branches.
 
 ### Changed
 
+- `udp_echo` keeps its payload buffer in distributed RAM. The buffer was
+  written from the block with the asynchronous reset, so Vivado built it from
+  flip-flops. At `BUF_SIZE=1536` (the Arty and ZCU106 demos), one instance
+  synthesized out of context drops from 5,445 LUTs and 12,604 registers to
+  690 LUTs (240 of them LUT RAM) and 220 registers, at the same timing.
+  Behavior is unchanged. Verilog and VHDL, proven equivalent.
+
 - **Breaking:** safer reset defaults for `eth_mac_sys`.
   - `MAX_FRAME` defaults to 1518 instead of 9018. A design that relied on the
     old default for jumbo frames must now set `MAX_FRAME(9018)` (the ZCU106

@@ -94,6 +94,8 @@ architecture rtl of udp_echo is
     signal reply_dst_mac  : std_logic_vector(47 downto 0);
     signal reply_dst_port : std_logic_vector(15 downto 0);   -- = original src port
     signal reply_src_port : std_logic_vector(15 downto 0);   -- = original dst port
+    signal rx_drop        : std_logic;
+    signal rx_store       : std_logic;
 
     -- =========================================================================
     -- TX: build echo reply frame
@@ -128,6 +130,28 @@ architecture rtl of udp_echo is
 
 begin
 
+    -- While the TX FSM is replying, drop incoming UDP - the single buffer
+    -- would otherwise be clobbered mid-transmit. Drains the input by counting
+    -- bytes and then advancing on tlast.
+    rx_drop <= '1' when reply_active = '1' or pkt_ready = '1' or
+                        (rx_cnt = CNT_0 and
+                         LISTEN_PORT /= PORT_0 and
+                         udp_rx_dst_port /= LISTEN_PORT) or
+                        (rx_cnt /= CNT_0 and rx_accept = '0') else '0';
+    rx_store <= '1' when udp_rx_valid = '1' and rx_drop = '0' and rx_cnt < BUF_SIZE_V else '0';
+
+    -- The buffer has no reset and one read port (the TX byte), so it maps to
+    -- distributed RAM. Written from the reset process, it was built from
+    -- BUF_SIZE * 8 flip-flops.
+    process (clk)
+    begin
+        if rising_edge(clk) then
+            if rx_store = '1' then
+                udp_buf(to_integer(rx_cnt(ADDR_W-1 downto 0))) <= udp_rx_data;
+            end if;
+        end if;
+    end process;
+
     process (clk, rst_n)
     begin
         if rst_n = '0' then
@@ -142,9 +166,6 @@ begin
         elsif rising_edge(clk) then
             pkt_ready <= '0';
 
-            -- While the TX FSM is replying, drop incoming UDP - the single
-            -- buffer would otherwise be clobbered mid-transmit. Drains the
-            -- input by counting bytes and then advancing on tlast.
             if udp_rx_valid = '1' then
                 if rx_cnt = CNT_0 then
                     if LISTEN_PORT = PORT_0 or udp_rx_dst_port = LISTEN_PORT then
@@ -154,19 +175,12 @@ begin
                     end if;
                 end if;
 
-                if reply_active = '1' or pkt_ready = '1' or
-                   (rx_cnt = CNT_0 and
-                    LISTEN_PORT /= PORT_0 and
-                    udp_rx_dst_port /= LISTEN_PORT) or
-                   (rx_cnt /= CNT_0 and rx_accept = '0') then
+                if rx_drop = '1' then
                     if udp_rx_last = '1' then
                         rx_cnt    <= (others => '0');
                         rx_accept <= '0';
                     end if;
                 else
-                    if rx_cnt < BUF_SIZE_V then
-                        udp_buf(to_integer(rx_cnt(ADDR_W-1 downto 0))) <= udp_rx_data;
-                    end if;
                     rx_cnt <= rx_cnt + 1;
 
                     if udp_rx_last = '1' then
