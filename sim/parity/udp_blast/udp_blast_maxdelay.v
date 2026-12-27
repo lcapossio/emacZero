@@ -28,7 +28,7 @@ module udp_blast_maxdelay (
 );
     udp_blast #(
         .START_DELAY_CYCLES (32'hFFFFFFFF),
-        .USEC_TICK_CYCLES   (7'd0)
+        .USEC_TICK_CYCLES   (10'd0)
     ) u_dut (
         .clk               (clk),
         .rst_n             (rst_n),

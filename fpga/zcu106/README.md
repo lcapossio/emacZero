@@ -1,9 +1,10 @@
-# ZCU106 SFP Demo (1000BASE-X)
+# ZCU106 SFP Demo (1000BASE-X, 2500BASE-X)
 
 This directory runs emacZero on the AMD ZCU106 (`xczu7ev-ffvc1156-2-e`)
 through **SFP cage 0** at 1 Gb/s. It uses the MAC's `PHY_INTERFACE="GMII"`
 mode behind the AMD 1G/2.5G Ethernet PCS/PMA IP (1000BASE-X on a GTH
-transceiver). The demo answers ARP and ping, echoes UDP on port 9999, and
+transceiver). A [2500BASE-X build](#2500base-x-build) runs the same demo at
+2.5 Gb/s line rate. The demo answers ARP and ping, echoes UDP on port 9999, and
 has the Arty demo's throughput test: an iperf2 UDP sink and a line-rate UDP
 generator.
 
@@ -334,6 +335,191 @@ Still open:
   it was loaded, while later builds of both clocks passed every time. It has
   not been explained.
 
+## 2500BASE-X build
+
+`-tclargs 2g5` (with or without `lb`) builds the PCS/PMA cores for
+2500BASE-X: the same 1G/2.5G Ethernet PCS/PMA IP with `MaxDataRate 2_5G`.
+The line runs at 3.125 Gb/s and `userclk2` at 312.5 MHz. Only the Si570
+reference clock is supported; output goes to `build_zcu106_2g5/` or
+`build_zcu106_lb_2g5/`.
+
+```bash
+vivado -mode batch -source fpga/zcu106/scripts/build_zcu106.tcl -tclargs lb 2g5
+vivado -mode batch -source fpga/zcu106/scripts/program_zcu106.tcl -tclargs build_zcu106_lb_2g5/zcu106_top.bit
+python fpga/zcu106/scripts/sfp_lb_test.py
+```
+
+What changes from the 1G build:
+
+- **Clocks.** The MAC's GMII side runs on `userclk2` (312.5 MHz, one byte
+  per clock). The MAC's system side, the demo, the loopback tester and the
+  JTAG-AXI bridge run on 125 MHz from an MMCM on the 300 MHz user clock;
+  the MAC's `gmii_cdc` FIFOs carry frames between the two. The datapath moves
+  one byte per system clock, so throughput is capped at about 1 Gb/s in each
+  direction. The [`2g5full` build](#25g-demo-at-line-rate-2g5full) (the
+  demo) and the [line-rate build](#25g-line-rate-build) (a traffic test) run
+  the MAC at 312.5 MHz instead and reach the full 2.5G.
+- **No auto-negotiation.** The IP has none at 2.5G (the AN ports are
+  removed), so DIP switch 0 has no effect, and the `an-off` and `an-restart`
+  tests are skipped. The link partner must also run 2500BASE-X without AN.
+- **PAUSE.** The MACs are built with `GMII_LINE_RATE = 2500`, so a received
+  PAUSE quantum is 204.8 ns with the MAC at 312.5 MHz (`2g5full`, stream)
+  and 208 ns in this build: at 125 MHz the divider rounds 25.6 clocks up
+  to 26.
+- **Modules.** 1000BASE-T copper SFPs cannot carry 2500BASE-X. Use fiber
+  modules rated for 2.5G or more, or a 2.5GBASE-T copper module whose host
+  side is 2500BASE-X (see [results to a host](#25g-results-to-a-host)).
+- The heartbeat LED runs on `userclk2`, so it blinks 2.5 times faster.
+- The loopback EIO reports a 2.5G flag and the `userclk2` meter, which
+  `sfp_lb_test.py` checks against 312.5 MHz.
+
+Loopback results with SFP0 and SFP1 joined by a fiber (Si570 clock):
+
+| | 2500BASE-X |
+|---|---|
+| 10 min soak | 25,023,553 requests, all correct |
+| Bit error rate (95% confidence) | < 1.4e-11 |
+| Worst round trip | 47.5 us (1472-byte UDP) |
+| Traffic (30 s) | 1,253,330 requests, all correct |
+| Negative variants 0..7 | all ignored |
+| Short payloads (5 s) | 829,239 of 829,239 correct |
+| SFP1 reset | links recover in 0.1 s, clean traffic after |
+| Laser off (either cage) | no link drop: skipped |
+
+The `ZCU106-SFP-LB-2G5` simulation runs the loopback with a 312.5 MHz GMII
+clock and checks that a long reply goes out whole at 3.2 ns per byte.
+
+### 2.5G results to a host
+
+`2g5` build (no `lb`) on SFP0 with a 2.5GBASE-T copper SFP, through a 2.5G
+switch (flow control off) to a PC with a 2.5G NIC, 2026-12-26:
+
+| | Result |
+|---|---|
+| Link | PCS/PMA link and sync up, no link-down, sync-loss, disparity or not-in-table events |
+| Ping | 10/10 at 32 bytes, 10/10 at 1472 bytes (DF set) |
+| Board to host (`sfp_perf_test.py --tests rx`, 200,000 frames) | 957.1 Mb/s, 100% of the 1 Gb/s cap, none lost |
+| Host to board, unthrottled (host at 1.2-1.4 Gb/s) | 75-90% lost as MAC `RX_ERR` frames, 0 FCS errors |
+| Host to board at `--tx-mbps 900` | 2.5% lost (8.7% with traffic both ways) |
+
+Board to host is limited only by the 1 Gb/s system side. Host to board, the
+PC's frames arrive back to back at 2.5 Gb/s, faster than `gmii_cdc` drains
+its RX FIFO at one byte per 125 MHz cycle; a burst longer than the FIFO
+(16 KB at `MAX_FRAME = 9018`) is cut short and counted in `RX_ERR`, even when
+the average rate is under 1 Gb/s. The [`2g5full` build](#25g-demo-at-line-rate-2g5full)
+has no such limit.
+
+On this link the PCS/PMA also signals GMII carrier extend (`rx_er` high,
+`rx_dv` low, `rxd` = `0x0F`) for one cycle right after some frames, about two
+a second: an analyzer capture showed it after odd-length multicast frames
+from other hosts on the LAN, not after the PC's pings. The MAC ignores
+`rx_er` outside a frame, so no frame is affected, but `sfp_counters.py`'s
+GMII `rx_er` event count includes these.
+
+### 2.5G demo at line rate (2g5full)
+
+`-tclargs 2g5full` (`LINE_RATE_2G5 = 2`; output in `build_zcu106_2g5full/`)
+is the `2g5` build with the MAC, the whole demo and the JTAG-AXI bridge on
+`userclk2` at 312.5 MHz: one clock domain, no MMCM, and `gmii_cdc` no longer
+limits the rate. The demo gets `CLK_FREQ_HZ = 312_500_000`: PAUSE quanta and
+the 1 s blast start delay follow it, and the iperf2 timestamps tick every
+312 cycles (0.16% fast). It is not available with `lb`.
+
+```bash
+vivado -mode batch -source fpga/zcu106/scripts/build_zcu106.tcl -tclargs 2g5full
+vivado -mode batch -source fpga/zcu106/scripts/program_zcu106.tcl -tclargs build_zcu106_2g5full/zcu106_top.bit
+python fpga/zcu106/scripts/sfp_perf_test.py --nic <interface> --line-rate 2500
+```
+
+Timing: WNS +0.043 ns, WHS +0.010 ns (12,412 LUTs, 20,902 registers). One
+register stage on the demo's RX stream was needed: the MAC's RX FIFO reads
+its block RAM unregistered, and `net_rx` compares each byte as it arrives.
+The `ZCU106-PERF-2G5` simulation runs `tb_zcu106_perf` at 312.5 MHz: blasts
+back to back at the 12-byte gap, a line-rate sink, full duplex.
+
+Results with the same copper SFP, switch and PC as above, 2026-12-26:
+
+| | Result |
+|---|---|
+| Link, ping | link and sync up, no PCS events; ping 10/10 at 32 and 1472 bytes |
+| Host to board, unthrottled (1,000,000 frames, host at 1.31 Gb/s) | none lost, 0 MAC RX errors |
+| Host to board, unthrottled (5,000,000 frames) | none lost, 0 MAC RX errors |
+| Full duplex (500,000 frames each way) | host to board none lost while the board blasts at 2.5G; MAC TX 500,004, RX 500,037, 0 errors |
+| Board to host (200,000 frames) | sent in 1.008 s (ideal 0.984 s); the PC received 62% |
+
+The PC cannot show board-to-host at 2.5G, or host-to-board above about
+1.3 Gb/s. Its receive path drops frames above 100-130k frames/s,
+whatever their size: at 200k frames/s it loses about 40% of 512-byte frames
+at 855 Mb/s, the same as 1472-byte frames at 2.5 Gb/s, while below 100k
+frames/s nothing is lost. The board's own counters show every blast frame
+sent, and the `stream` build below shows the MAC at 100% of 2.5G both ways.
+
+### 2.5G line-rate build
+
+`-tclargs stream` builds `zcu106_stream_top` (output in
+`build_zcu106_stream/`) to show the MAC at full 2.5G line rate. It needs the
+same SFP0 <-> SFP1 fiber.
+
+```
+SFP0 <-> PCS/PMA <-GMII-> eth_mac_sys <-> axis_wide_cdc <-32-bit-> generator / checker 1
+ ||fiber                  (312.5 MHz)                   (125 MHz)
+SFP1 <-> PCS/PMA <-GMII-> eth_mac_sys <-> axis_wide_cdc <-32-bit-> generator / checker 2
+```
+
+Each side is `sfp_stream_node.v`: an
+`eth_mac_sys` on `userclk2` (312.5 MHz as system clock and GMII clocks,
+`GMII_LINE_RATE = 2500`, both checksum offloads built), `rtl/axis_wide_cdc.v`
+for a 32-bit user port on 125 MHz, a generator that sends frames back to back
+and a checker that verifies every frame from the other side: header
+(including the sending node's ID), length, every payload byte, sequence
+number. A gap in the sequence counts as lost frames; a duplicate or
+reordered frame counts separately and cannot cancel a gap. Both directions
+run at once. The ARP /
+ping / UDP-echo demo is not in this build; the `2g5full` build above runs it
+at 312.5 MHz.
+
+```bash
+vivado -mode batch -source fpga/zcu106/scripts/build_zcu106.tcl -tclargs stream
+vivado -mode batch -source fpga/zcu106/scripts/program_zcu106.tcl -tclargs build_zcu106_stream/zcu106_stream_top.bit
+python fpga/zcu106/scripts/sfp_stream_test.py                         # 1514, 512, 60 bytes
+python fpga/zcu106/scripts/sfp_stream_test.py --lengths 1514 --seconds 600
+```
+
+The script runs each frame length for 6 s and reads each checker's byte
+count over a 2.147 s window (2^28 cycles of the 125 MHz clock). Line rate
+for a frame of L bytes (before the FCS) is 312.5 MB/s x L / (L + 24): FCS,
+preamble and the 12-byte gap take the other 24 bytes. A length passes when
+every frame sent arrived good, with none bad, lost, duplicated or
+reordered, each window shows at least 99% of line rate, each side sent at
+least 99% of line rate over the whole run as timed on the host, and no
+link drop or GT / MAC reset happened. A reset zeroes the other counters, so
+the EIO also has a reset count on the free-running 50 MHz clock. The
+script reads the EIO marker and layout before it writes anything, and
+refuses other images (the loopback image uses the same control bits
+differently).
+
+Results, both directions at once (timing: WNS +0.125 ns, WHS +0.010 ns):
+
+| Frame length | Frame data, each direction | On the wire | Frames each way (6 s) | Bad / lost |
+|---|---|---|---|---|
+| 1514 B | 2.4610 Gb/s | 2.5000 Gb/s, 100.00% | 1,229,908 | 0 / 0 |
+| 512 B | 2.3881 Gb/s | 2.5000 Gb/s, 100.00% | 3,526,623 | 0 / 0 |
+| 60 B | 1.7857 Gb/s | 2.5000 Gb/s, 100.00% | 22,606,869 | 0 / 0 |
+
+A 10-minute run at 1514 bytes carried 121,917,865 frames each way at the same
+rate, all good, none lost, no link drops: 2.95e12 frame bits without an
+error, a bit error rate below 1.02e-12 (95% confidence). That count is 600 s
+of line rate (203,186 frames/s), so no reset cut the run short.
+
+These results are from EIO layout 1, before the checker counted duplicates
+and reordering apart from loss and before the reset count and the
+whole-run rate check. The script now needs a layout 2 bitstream: rebuild
+with `-tclargs stream`.
+
+LEDs in this build: 0 SFP0 link, 1 SFP1 link, 2 both GTs reset done,
+3 / 4 side 1 / 2 sending, 5 any bad, lost, duplicated or reordered frame
+since clear, 6 MACs out of reset, 7 heartbeat.
+
 ## Si5328 build
 
 Only used with `-tclargs si5328`. The Si5328 (U20) drives Quad 225
@@ -367,6 +553,8 @@ On the test board the loopback build's frequency meter read userclk2 at
 | `rtl/zcu106_top.v` | Board top: clocks, refclk select (`REFCLK_SI5328`), PCS/PMA, LEDs; SFP1 loopback under `ZCU106_SFP1_LB` |
 | `rtl/zcu106_eth_demo.v` | emacZero MAC (GMII) plus the ARP / ICMP / UDP-echo demo |
 | `rtl/sfp_lb_tester.v` | Loopback tester: its own MAC, request generator and reply checker |
+| `rtl/zcu106_stream_top.v` | 2.5G line-rate build top (`stream`): two PCS/PMA cores, two stream nodes, EIO |
+| `rtl/sfp_stream_node.v` | MAC at 312.5 MHz, 32-bit `axis_wide_cdc` port, frame generator and checker |
 | `rtl/i2c_init.v` | Power-up I2C register writer with NACK retry |
 | `rtl/zcu106_si5328_rom.vh` | I2C write list: mux select and Si5328 registers |
 | `constraints/zcu106.xdc` | Pins (from the Vivado ZCU106 board files) and clocks |
@@ -376,6 +564,7 @@ On the test board the loopback build's frequency meter read userclk2 at
 | `scripts/build_zcu106.tcl` | Non-project Vivado build, including IP generation |
 | `scripts/program_zcu106.tcl` | Program a bitstream (default `build_zcu106/zcu106_top.bit`) over JTAG |
 | `scripts/sfp_lb_test.py` | Run the loopback tests through the fcapz EIO |
+| `scripts/sfp_stream_test.py` | Run the 2.5G line-rate test through the fcapz EIO |
 | `scripts/sfp_perf_test.py` | Host throughput test against the demo's iperf2 sink and UDP blast |
 | `scripts/sfp_counters.py` | Read or clear the MAC statistics and PCS/PMA event counters over JTAG |
 

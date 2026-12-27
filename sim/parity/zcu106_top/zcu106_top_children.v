@@ -61,6 +61,75 @@ module BUFGCE_DIV #(
     assign O = st[0];
 endmodule
 
+// UltraScale+ MMCM, only the parameters zcu106_top sets. Same model as
+// sim/parity/stubs/xilinx_clk_standin.v's MMCME2_BASE: a register on CLKIN1
+// that mixes PWRDWN, RST and a fingerprint (each real as round(value * 1000)
+// in its own 32-bit field, the integer in its own), each bit also XORing
+// st[i+40] & st[i+80] (mod 130) so no output is a delayed copy of another.
+// Every output is its own bit; CLKOUT0 also XORs CLKFBIN.
+module MMCME4_BASE #(
+    parameter real    CLKFBOUT_MULT_F  = 5.000,
+    parameter real    CLKIN1_PERIOD    = 0.000,
+    parameter real    CLKOUT0_DIVIDE_F = 1.000,
+    parameter integer DIVCLK_DIVIDE    = 1
+) (
+    output wire CLKFBOUT,
+    output wire CLKFBOUTB,
+    output wire CLKOUT0,
+    output wire CLKOUT0B,
+    output wire CLKOUT1,
+    output wire CLKOUT1B,
+    output wire CLKOUT2,
+    output wire CLKOUT2B,
+    output wire CLKOUT3,
+    output wire CLKOUT3B,
+    output wire CLKOUT4,
+    output wire CLKOUT5,
+    output wire CLKOUT6,
+    output wire LOCKED,
+    input  wire CLKFBIN,
+    input  wire CLKIN1,
+    input  wire PWRDWN,
+    input  wire RST
+);
+    localparam integer I_MULT = CLKFBOUT_MULT_F * 1000.0;
+    localparam integer I_PER  = CLKIN1_PERIOD * 1000.0;
+    localparam integer I_DIV0 = CLKOUT0_DIVIDE_F * 1000.0;
+    localparam [31:0] F_MULT = I_MULT;
+    localparam [31:0] F_PER  = I_PER;
+    localparam [31:0] F_DIV0 = I_DIV0;
+    localparam [31:0] F_DIVC = DIVCLK_DIVIDE;
+    localparam [127:0] GEN_FP = {F_DIVC, F_DIV0, F_PER, F_MULT};
+
+    reg [129:0] st;
+    always @(posedge CLKIN1)
+        st <= {st[128:0], st[129]} ^ {PWRDWN, RST, GEN_FP}
+              ^ ({st[39:0], st[129:40]} & {st[79:0], st[129:80]});
+
+    assign CLKFBOUT  = st[0];
+    assign CLKFBOUTB = st[1];
+    assign CLKOUT0   = st[2] ^ CLKFBIN;
+    assign CLKOUT0B  = st[3];
+    assign CLKOUT1   = st[4];
+    assign CLKOUT1B  = st[5];
+    assign CLKOUT2   = st[6];
+    assign CLKOUT2B  = st[7];
+    assign CLKOUT3   = st[8];
+    assign CLKOUT3B  = st[9];
+    assign CLKOUT4   = st[10];
+    assign CLKOUT5   = st[11];
+    assign CLKOUT6   = st[12];
+    assign LOCKED    = st[13];
+endmodule
+
+// A wire, as on silicon.
+module BUFG (
+    output wire O,
+    input  wire I
+);
+    assign O = I;
+endmodule
+
 // ---- fpga/zcu106/rtl/i2c_init.v -----------------------------------------------
 module i2c_init #(
     parameter CLK_HZ      = 50_000_000,
@@ -214,6 +283,114 @@ module pcs_pma_1000basex_ns (
     assign an_interrupt  = st[18];
     assign status_vector = st[34:19];
     assign gtpowergood   = st[35];
+endmodule
+
+// ---- the same IP at 2500BASE-X (no auto-negotiation, so no AN ports) ---------
+module pcs_pma_2500basex (
+    input  wire        gtrefclk_p,
+    input  wire        gtrefclk_n,
+    output wire        gtrefclk_out,
+    output wire        txp,
+    output wire        txn,
+    input  wire        rxp,
+    input  wire        rxn,
+    output wire        resetdone,
+    output wire        userclk_out,
+    output wire        userclk2_out,
+    output wire        rxuserclk_out,
+    output wire        rxuserclk2_out,
+    input  wire        independent_clock_bufg,
+    output wire        pma_reset_out,
+    output wire        mmcm_locked_out,
+    input  wire [7:0]  gmii_txd,
+    input  wire        gmii_tx_en,
+    input  wire        gmii_tx_er,
+    output wire [7:0]  gmii_rxd,
+    output wire        gmii_rx_dv,
+    output wire        gmii_rx_er,
+    output wire        gmii_isolate,
+    input  wire [4:0]  configuration_vector,
+    output wire [15:0] status_vector,
+    input  wire        reset,
+    output wire        gtpowergood,
+    input  wire        signal_detect
+);
+    reg  [5:0] ck;
+    always @(posedge gtrefclk_p) ck <= {ck[4:0], ck[5]} ^ {gtrefclk_n, 5'd0};
+    assign gtrefclk_out   = ck[0];
+    assign userclk_out    = ck[1];
+    assign userclk2_out   = ck[2];
+    assign rxuserclk_out  = ck[3];
+    assign rxuserclk2_out = ck[4];
+
+    reg  [32:0] st;
+    wire [32:0] din = {14'd0, rxp, rxn, gmii_txd, gmii_tx_en, gmii_tx_er,
+                       configuration_vector, reset, signal_detect};
+    always @(posedge independent_clock_bufg) st <= {st[31:0], st[32]} ^ din;
+
+    assign txp             = st[0];
+    assign txn             = st[1];
+    assign resetdone       = st[2];
+    assign pma_reset_out   = st[3];
+    assign mmcm_locked_out = st[4];
+    assign gmii_rxd        = st[12:5];
+    assign gmii_rx_dv      = st[13];
+    assign gmii_rx_er      = st[14];
+    assign gmii_isolate    = st[15];
+    assign status_vector   = st[31:16];
+    assign gtpowergood     = st[32];
+endmodule
+
+module pcs_pma_2500basex_ns (
+    input  wire        gtrefclk,
+    output wire        txp,
+    output wire        txn,
+    input  wire        rxp,
+    input  wire        rxn,
+    output wire        resetdone,
+    output wire        cplllock,
+    output wire        mmcm_reset,
+    output wire        txoutclk,
+    output wire        rxoutclk,
+    input  wire        userclk,
+    input  wire        userclk2,
+    input  wire        rxuserclk,
+    input  wire        rxuserclk2,
+    input  wire        independent_clock_bufg,
+    input  wire        pma_reset,
+    input  wire        mmcm_locked,
+    input  wire [7:0]  gmii_txd,
+    input  wire        gmii_tx_en,
+    input  wire        gmii_tx_er,
+    output wire [7:0]  gmii_rxd,
+    output wire        gmii_rx_dv,
+    output wire        gmii_rx_er,
+    output wire        gmii_isolate,
+    input  wire [4:0]  configuration_vector,
+    output wire [15:0] status_vector,
+    input  wire        reset,
+    output wire        gtpowergood,
+    input  wire        signal_detect
+);
+    reg  [34:0] st;
+    wire [34:0] din = {9'd0, gtrefclk, rxp, rxn, userclk, userclk2, rxuserclk, rxuserclk2,
+                       pma_reset, mmcm_locked, gmii_txd, gmii_tx_en, gmii_tx_er,
+                       configuration_vector, reset, signal_detect};
+    always @(posedge independent_clock_bufg) st <= {st[33:0], st[34]} ^ din;
+
+    assign txp           = st[0];
+    assign txn           = st[1];
+    assign resetdone     = st[2];
+    assign cplllock      = st[3];
+    assign mmcm_reset    = st[4];
+    assign txoutclk      = st[5];
+    assign rxoutclk      = st[6];
+    assign gmii_rxd      = st[14:7];
+    assign gmii_rx_dv    = st[15];
+    assign gmii_rx_er    = st[16];
+    assign gmii_isolate  = st[17];
+    assign status_vector = st[33:18];
+    assign gtpowergood   = st[34];
 endmodule
 
 // ---- fcapz/rtl/fcapz_ejtagaxi_xilinxus.v --------------------------------------
@@ -384,10 +561,13 @@ endmodule
 module zcu106_eth_demo #(
     parameter [47:0] OUR_MAC       = 48'h02_00_00_00_00_01,
     parameter [15:0] UDP_ECHO_PORT = 16'd9999,
-    parameter [31:0] BLAST_START_DELAY = 32'd125_000_000
+    parameter [31:0] BLAST_START_DELAY = 32'd125_000_000,
+    parameter        GMII_LINE_RATE    = 1000,
+    parameter        CLK_FREQ_HZ       = 125_000_000
 ) (
     input  wire        clk,
     input  wire        rst_n,
+    input  wire        gmii_clk,
     output wire [7:0]  gmii_txd,
     output wire        gmii_tx_en,
     output wire        gmii_tx_er,
@@ -416,17 +596,24 @@ module zcu106_eth_demo #(
     input  wire        blast_frames_clear,
     output wire [31:0] blast_frames
 );
-    reg  [164:0] st;
+    // The GMII outputs come from their own register on gmii_clk, so a GMII
+    // pin moved to the clk domain (or gmii_clk miswired) diverges.
+    localparam [31:0] G_RATE = GMII_LINE_RATE;
+    localparam [31:0] G_CLK  = CLK_FREQ_HZ;
+    reg  [228:0] st;
     wire [68:0] din = {rst_n, gmii_rxd, gmii_rx_dv, gmii_rx_er,
                        s_axi_awaddr, s_axi_awvalid, s_axi_wdata, s_axi_wstrb, s_axi_wvalid,
                        s_axi_bready, s_axi_araddr, s_axi_arvalid, s_axi_rready,
                        blast_frames_clear};
-    wire [95:0] fp  = {OUR_MAC, UDP_ECHO_PORT, BLAST_START_DELAY};
-    always @(posedge clk) st <= {st[163:0], st[164]} ^ {din, fp};
+    wire [159:0] fp = {G_CLK, G_RATE, OUR_MAC, UDP_ECHO_PORT, BLAST_START_DELAY};
+    always @(posedge clk) st <= {st[227:0], st[228]} ^ {din, fp};
 
-    assign gmii_txd      = st[7:0];
-    assign gmii_tx_en    = st[8];
-    assign gmii_tx_er    = st[9];
+    reg  [9:0] sg;
+    always @(posedge gmii_clk) sg <= {sg[8:0], sg[9]} ^ {gmii_rxd, gmii_rx_dv, gmii_rx_er};
+
+    assign gmii_txd      = sg[7:0];
+    assign gmii_tx_en    = sg[8];
+    assign gmii_tx_er    = sg[9];
     assign rx_frame      = st[10];
     assign tx_frame      = st[11];
     assign s_axi_awready = st[12];
@@ -441,11 +628,14 @@ module zcu106_eth_demo #(
 endmodule
 
 // ---- fpga/zcu106/rtl/sfp_lb_tester.v ------------------------------------------
-module sfp_lb_tester (
+module sfp_lb_tester #(
+    parameter GMII_LINE_RATE = 1000
+) (
     input  wire         clk,
     input  wire         rst_n,
     input  wire [3:0]   ctrl,
     input  wire         link_ok,
+    input  wire         gmii_clk,
     output wire [7:0]   gmii_txd,
     output wire         gmii_tx_en,
     output wire         gmii_tx_er,
@@ -456,13 +646,18 @@ module sfp_lb_tester (
     output wire         ok_pulse,
     output wire         bad_pulse
 );
+    // GMII outputs on their own gmii_clk register, as in the demo stand-in.
+    localparam [31:0] G_RATE = GMII_LINE_RATE;
     reg  [395:0] st;
-    wire [395:0] din = {380'd0, rst_n, ctrl, link_ok, gmii_rxd, gmii_rx_dv, gmii_rx_er};
+    wire [395:0] din = {348'd0, G_RATE, rst_n, ctrl, link_ok, gmii_rxd, gmii_rx_dv, gmii_rx_er};
     always @(posedge clk) st <= {st[394:0], st[395]} ^ din;
 
-    assign gmii_txd   = st[7:0];
-    assign gmii_tx_en = st[8];
-    assign gmii_tx_er = st[9];
+    reg  [9:0] sg;
+    always @(posedge gmii_clk) sg <= {sg[8:0], sg[9]} ^ {gmii_rxd, gmii_rx_dv, gmii_rx_er};
+
+    assign gmii_txd   = sg[7:0];
+    assign gmii_tx_en = sg[8];
+    assign gmii_tx_er = sg[9];
     assign status     = st[393:10];
     assign ok_pulse   = st[394];
     assign bad_pulse  = st[395];

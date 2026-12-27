@@ -9,10 +9,11 @@
 # need to reach a rollover. Proven at the instantiated parameters: default
 # (START_DELAY_CYCLES 0, the `!= 0` branch disabled; USEC_TICK_CYCLES 100),
 # the start-delay bench (4), Arty (100000000), ZCU106 (125000000 with
-# USEC_TICK_CYCLES 125), plus corners: USEC_TICK_CYCLES 200 (truncated to 7
-# bits by the Verilog `parameter [6:0]`, = 72) and, through the wrapper pair
+# USEC_TICK_CYCLES 125, and 312500000 with 312 for the MAC at 312.5 MHz),
+# plus corners: USEC_TICK_CYCLES 1100 (truncated to 10 bits by the Verilog
+# `parameter [9:0]`, = 76) and, through the wrapper pair
 # udp_blast_maxdelay.{v,vhd}, START_DELAY_CYCLES = 32'hFFFFFFFF together with
-# USEC_TICK_CYCLES 0 (the `- 7'd1` compare wraps to 127). The VHDL integer
+# USEC_TICK_CYCLES 0 (the `- 10'd1` compare wraps to 1023). The VHDL integer
 # generic carries a 32-bit two's-complement pattern (-1 there), and Yosys
 # `hierarchy -chparam` cannot take a negative number, so that set cannot be
 # a plain param_set.
@@ -46,7 +47,8 @@ formal:
         - {START_DELAY_CYCLES: 4}
         - {START_DELAY_CYCLES: 100000000}
         - {START_DELAY_CYCLES: 125000000, USEC_TICK_CYCLES: 125}
-        - {USEC_TICK_CYCLES: 200}
+        - {START_DELAY_CYCLES: 312500000, USEC_TICK_CYCLES: 312}
+        - {USEC_TICK_CYCLES: 1100}
     - name: udp_blast_maxdelay
       param_sets:
         - {}

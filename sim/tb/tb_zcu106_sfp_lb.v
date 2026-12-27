@@ -16,6 +16,9 @@
 //      the normal requests in between are still answered.
 //   4. Short payloads (ICMP 0..17, UDP 1..18 bytes, mostly padded frames):
 //      every request answered with exactly its own payload, not the padding.
+// The GMII buses run on gclk: the 125 MHz system clock itself, or with
+// TB_GMII_2G5 defined a separate 312.5 MHz clock (the 2500BASE-X userclk2),
+// so both MACs cross between 125 MHz and 312.5 MHz in their gmii_cdc.
 // Verilog 2001
 // =============================================================================
 `timescale 1ns / 1ps
@@ -24,6 +27,14 @@ module tb_zcu106_sfp_lb;
 
     reg clk = 1'b0;
     always #4 clk = ~clk;                       // 125 MHz
+`ifdef TB_GMII_2G5
+    reg gclk = 1'b0;
+    always #1.6 gclk = ~gclk;                   // 312.5 MHz
+    localparam LINE_RATE = 2500;
+`else
+    wire gclk = clk;
+    localparam LINE_RATE = 1000;
+`endif
 
     reg        rst_n = 1'b0;
     reg  [3:0] ctrl  = 4'b0000;
@@ -35,12 +46,12 @@ module tb_zcu106_sfp_lb;
     reg        corrupt_arm = 1'b0;
     reg        corrupting  = 1'b0;
     reg  [7:0] byte_in_frame;
-    always @(posedge clk) begin
+    always @(posedge gclk) begin
         if (!d_tx_en) byte_in_frame <= 8'd0;
         else if (byte_in_frame != 8'hFF) byte_in_frame <= byte_in_frame + 8'd1;
     end
     wire flip = corrupting && d_tx_en && (byte_in_frame == 8'd40);
-    always @(posedge clk) begin
+    always @(posedge gclk) begin
         if (corrupt_arm && !d_tx_en) corrupting <= 1'b1;   // next frame
         if (flip) begin
             corrupting  <= 1'b0;
@@ -49,9 +60,10 @@ module tb_zcu106_sfp_lb;
     end
     wire [7:0] d_txd_line = d_txd ^ (flip ? 8'h10 : 8'h00);
 
-    zcu106_eth_demo u_demo (
+    zcu106_eth_demo #(.GMII_LINE_RATE(LINE_RATE)) u_demo (
         .clk        (clk),
         .rst_n      (rst_n),
+        .gmii_clk   (gclk),
         .gmii_txd   (d_txd),
         .gmii_tx_en (d_tx_en),
         .gmii_tx_er (d_tx_er),
@@ -82,11 +94,12 @@ module tb_zcu106_sfp_lb;
     );
 
     wire [383:0] st;
-    sfp_lb_tester u_tester (
+    sfp_lb_tester #(.GMII_LINE_RATE(LINE_RATE)) u_tester (
         .clk        (clk),
         .rst_n      (rst_n),
         .ctrl       (ctrl),
         .link_ok    (1'b1),
+        .gmii_clk   (gclk),
         .gmii_txd   (t_txd),
         .gmii_tx_en (t_tx_en),
         .gmii_tx_er (t_tx_er),
@@ -119,6 +132,24 @@ module tb_zcu106_sfp_lb;
     wire [31:0] ok_valid = ok_arp + ok_icmp + ok_udp;
 
     integer pass = 0, fail = 0;
+
+    // Demo frames on the wire: the longest tx_en burst, in gclk cycles and
+    // in time. A long reply must go out whole, one byte per gclk (no
+    // bubble splits it), so at 2.5G it takes 3.2 ns per byte.
+    integer burst = 0, max_burst = 0;
+    realtime burst_t0 = 0.0, max_burst_ns = 0.0;
+    always @(posedge gclk) begin
+        if (d_tx_en) begin
+            if (burst == 0) burst_t0 = $realtime;
+            burst = burst + 1;
+        end else if (burst != 0) begin
+            if (burst > max_burst) begin
+                max_burst    = burst;
+                max_burst_ns = $realtime - burst_t0;
+            end
+            burst = 0;
+        end
+    end
 
     task check;
         input cond;
@@ -179,6 +210,17 @@ module tb_zcu106_sfp_lb;
         check(ok_all == tx_count, "clean: every request got a correct reply");
         check(bad == 0 && timeouts == 0, "clean: no bad replies, no timeouts");
         check(ok_neg == 0, "clean: no negative frames without negative mode");
+        $display("  longest demo frame on the wire: %0d bytes in %0.1f ns (%0.2f ns/byte)",
+                 max_burst, max_burst_ns, max_burst_ns / max_burst);
+`ifdef TB_GMII_2G5
+        check(max_burst >= 1000 && max_burst_ns / max_burst > 3.19 &&
+              max_burst_ns / max_burst < 3.21,
+              "clean: long reply (>= 1000 B) goes out whole at 3.2 ns/byte (2.5G)");
+`else
+        check(max_burst >= 1000 && max_burst_ns / max_burst > 7.99 &&
+              max_burst_ns / max_burst < 8.01,
+              "clean: long reply (>= 1000 B) goes out whole at 8 ns/byte (1G)");
+`endif
 
         // ---- 2. one reply corrupted on the wire ----
         ctrl = 4'b0010;                             // clear

@@ -107,6 +107,7 @@ self.submodules.mac = mac = EmacZero(platform, platform.request("eth"),
 | `CLK_FREQ_HZ` | 100000000 | `clk` frequency; at least 125 MHz for a 1G-capable build |
 | `MAX_FRAME` | 1518 | Largest frame in bytes; up to 9018 on GMII / RGMII |
 | `RGMII_SPEEDS` | `"ALL"` | `"ALL"`, `"1G_ONLY"` or `"10_100"` |
+| `GMII_LINE_RATE` | 1000 | 2500 for a GMII build at 312.5 MHz (2500BASE-X); sets the PAUSE quantum |
 | `MCAST_HASH_FILTER` | 0 | 1 = 64-bit multicast hash filter |
 | `TX_CSUM_OFFLOAD` / `RX_CSUM_OFFLOAD` | 0 | 1 = build the checksum inserter / checker |
 | `TXRX_EN_AT_RESET` | 0 | 1 = TX and RX enabled at reset, for designs with no CPU |

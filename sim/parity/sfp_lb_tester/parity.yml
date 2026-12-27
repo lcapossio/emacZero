@@ -6,7 +6,7 @@
 #
 # eth_mac_sys is NOT flattened in: it is proven on its own in
 # sim/parity/eth_mac_sys. Both sides read the stand-in eth_mac_sys_standin.{v,vhd}
-# instead (same name, generics and ports; a 364-bit register that mixes every
+# instead (same name, generics and ports; a 396-bit register that mixes every
 # input and a fingerprint of every generic, with every output its own register
 # bit; see the .v for why an empty port-only stub is unusable). So this proof
 # covers sfp_lb_tester's own logic, the wiring of every eth_mac_sys port and
@@ -14,8 +14,11 @@
 # default: the VHDL 0-sentinel resolves to the Verilog default), not the MAC.
 # In the induction step the MAC outputs take arbitrary values.
 #
-# sfp_lb_tester has no parameters and no vendor `ifdef, so there is one
-# configuration and no target package. The TIMEOUT (17'h1FFFF) and NEG_WIN
+# sfp_lb_tester has one parameter, GMII_LINE_RATE (passed to eth_mac_sys, so
+# the stand-in's fingerprint checks it), and no vendor `ifdef, so the param
+# sets are the 1000BASE-X and 2500BASE-X builds and there is no target
+# package. Its fault injection runs on gmii_clk (the PCS/PMA userclk2), the
+# rest on clk; the two are separate clocks in the proof. The TIMEOUT (17'h1FFFF) and NEG_WIN
 # (25000) timers are localparams and are proven at full width; equiv_induct
 # pairs them by name and does not unroll them.
 #
@@ -51,12 +54,15 @@ formal:
   modules:
     - name: sfp_lb_tester
       param_sets:
-        - {}
+        - {GMII_LINE_RATE: 1000}
+        - {GMII_LINE_RATE: 2500}
 
 # L4: GHDL lowers the byte-index case tables (tx_byte, exp_byte) to one $eq
-# per choice (94 -> 254 $eq cells), +29% cells; flop bits are identical (894).
+# per choice, so the VHDL has more cells: +28% (623 -> 795 at 1000, 622 -> 794
+# at 2500).
 synth:
   enabled: true
   tolerance_pct: 35.0
   param_sets:
-    - {}
+    - {GMII_LINE_RATE: 1000}
+    - {GMII_LINE_RATE: 2500}

@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Leonardo Capossio - bard0 design
+# translateHDL parity manifest: rtl/axis_wide_cdc.v (golden) vs
+# rtl/vhdl/axis_wide_cdc.vhd.
+# Run (needs ghdl + yosys): python <translateHDL>/scripts/parity.py sim/parity/axis_wide_cdc/parity.yml --strict
+#
+# Both sides read the real async_fifo (rtl/async_fifo.v and its VHDL port,
+# proven against each other in sim/parity/async_fifo/), at small FIFO depths
+# so the memory stays within reach of SAT. FIFO_RAM_STYLE stays at its
+# default ("DISTRIBUTED"): axis_wide_cdc only forwards it to async_fifo, whose
+# BLOCK branch is proven in sim/parity/async_fifo/.
+#
+# USER_BYTES is proven at powers of two only. At other widths the lane index
+# has spare codes the logic never reaches, and the Verilog byte select on such
+# a code is undefined (x), which an induction step started there would compare.
+version: 1
+name: axis_wide_cdc_parity
+description: axis_wide_cdc Verilog golden vs VHDL port
+
+golden:
+  language: verilog
+  top: axis_wide_cdc
+  sources:
+    - ../../../rtl/async_fifo.v
+    - ../../../rtl/axis_wide_cdc.v
+
+candidate:
+  language: vhdl
+  std: "93"
+  top: axis_wide_cdc
+  sources:
+    - ../../../rtl/vhdl/emz_util_pkg.vhd
+    - ../../../rtl/vhdl/async_fifo.vhd
+    - ../../../rtl/vhdl/axis_wide_cdc.vhd
+
+interface:
+  top: axis_wide_cdc
+
+formal:
+  enabled: true
+  engine: yosys
+  induct_depth: 20
+  bounded_depth: 30
+  modules:
+    - name: axis_wide_cdc
+      param_sets:
+        - {USER_BYTES: 4, FIFO_ADDR_WIDTH: 2}
+        - {USER_BYTES: 2, FIFO_ADDR_WIDTH: 2}
+
+synth:
+  enabled: true
+  tolerance_pct: 10.0
+  param_sets:
+    - {}

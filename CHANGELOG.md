@@ -125,6 +125,65 @@ This project does not yet maintain long-lived release branches.
   delivers an `m_axis` frame until software sets them; 1 sets both at reset.
   Verilog and VHDL alike, proven equivalent at both values.
 
+- **2500BASE-X on the ZCU106** (`build_zcu106.tcl` with `-tclargs 2g5`, Si570
+  reference clock only). The PCS/PMA cores are built with `MaxDataRate 2_5G`
+  (3.125 Gb/s, userclk2 at 312.5 MHz); the IP has no auto-negotiation at
+  2.5G. The MAC's GMII side runs on userclk2, one byte per clock; its system
+  side, the demo, the tester and the JTAG-AXI bridge run on 125 MHz from an
+  MMCM, so throughput is capped at about 1 Gb/s per direction (wire-rate
+  2.5G needs the system side at 312.5 MHz too). `zcu106_eth_demo` and
+  `sfp_lb_tester` gain a `gmii_clk` input. The loopback EIO is layout 3: a
+  32-bit userclk2 meter and a 2.5G flag (bit 582). `sfp_lb_test.py` checks
+  for 312.5 MHz and skips the auto-negotiation tests at 2.5G. New
+  `ZCU106-SFP-LB-2G5` simulates the loopback with a 312.5 MHz GMII clock.
+  On hardware (SFP0 to SFP1 over fiber), every loopback test passes; a
+  10-minute soak answered 25,023,553 requests correctly (bit error rate
+  < 1.4e-11).
+- **2.5G line rate.** New `rtl/axis_wide_cdc.v`: a wide AXIS user port
+  (`USER_BYTES`, default 4) on its own clock in front of `eth_mac_sys`'s byte
+  ports, through async FIFOs, packing and unpacking at one byte per MAC clock.
+  With it the MAC runs on the 2500BASE-X `userclk2` (312.5 MHz, system and
+  GMII clocks) while the user logic runs 32 bits wide at 125 MHz. The core
+  RTL is unchanged. On the ZCU106 (`build_zcu106.tcl` with `-tclargs
+  stream`, `zcu106_stream_top`, `sfp_stream_node`, `sfp_stream_test.py`) two
+  such MACs, both checksum offloads built, send to each other over a fiber
+  between SFP0 and SFP1 at 100.00% of the 2.5G line rate in both directions
+  at once for 1514-, 512- and 60-byte frames, with every frame checked and
+  none bad or lost (a 10-minute run at 1514 bytes: 121,917,865 frames each
+  way, bit error rate < 1.02e-12); timing closes at 312.5 MHz with WNS
+  +0.125 ns. New
+  simulations `AXIS-WIDE-CDC`, `ETH-MAC-SYS-WIDE-2G5` and `ZCU106-STREAM`.
+- `eth_mac_sys` parameter `GMII_LINE_RATE` (1000, or 2500 with
+  `PHY_INTERFACE="GMII"`; anything else fails elaboration). At 2500 the
+  received-PAUSE quantum is 204.8 ns instead of 512 ns (exact at 312.5 MHz;
+  208 ns at 125 MHz, where the divider rounds 25.6 clocks up to 26). New
+  `ETH-MAC-SYS-PAUSE-2G5` runs the PAUSE test at 2500.
+- **2.5G copper SFP to a host.** The `2g5` build on SFP0 with a 2.5GBASE-T
+  copper SFP (2500BASE-X host side) and a 2.5G switch reaches a PC at
+  2.5 Gb/s: ping at 32 and 1472 bytes, and 200,000 frames board-to-host at
+  957 Mb/s, the 1 Gb/s cap of this build, none lost. Host-to-board traffic
+  arrives in 2.5 Gb/s bursts, and this build drains the MAC's `gmii_cdc` RX
+  FIFO at 1 Gb/s, so a burst longer than the FIFO is cut short and counted
+  in `RX_ERR`: unthrottled (1.2-1.4 Gb/s) 75-90% of frames are lost, and
+  even at an average of 900 Mb/s 2.5% (8.7% with traffic both ways). The
+  PCS/PMA also flags GMII carrier extend (`rx_er` without `rx_dv`) after
+  some frames from this link; the MAC ignores it, but the EIO counts it in
+  its `rx_er` events.
+- VHDL-93 port of `axis_wide_cdc` (`rtl/vhdl/axis_wide_cdc.vhd`) and
+  `GMII_LINE_RATE` in the VHDL `eth_mac_sys`; the VHDL `sfp_lb_tester`,
+  `zcu106_top` and `zcu106_top_lb` gain the 2.5G build (`LINE_RATE_2G5`).
+  All proven equivalent to the Verilog (see `docs/vhdl_port.md`).
+- **ZCU106 2.5G demo at line rate** (`build_zcu106.tcl 2g5full`,
+  `zcu106_top` `LINE_RATE_2G5 = 2`, Verilog and VHDL): the MAC, the
+  ARP / ping / UDP demo and the JTAG-AXI bridge run on the 312.5 MHz
+  `userclk2`, so the demo is no longer held to 1 Gb/s. On the 2.5G copper
+  SFP link to a PC, host-to-board traffic as fast as the PC sends
+  (1.31 Gb/s) arrives whole: 5,000,000 frames, none lost, also with the
+  board blasting at 2.5G the other way. The PC's receive path cannot take
+  more than about 100-130k frames/s, so board-to-host loss there is the
+  PC's. `sfp_perf_test.py --line-rate 2500` computes rates for it, and the
+  `ZCU106-PERF-2G5` simulation runs the demo at 312.5 MHz.
+
 ### Changed
 
 - **Breaking:** safer reset defaults for `eth_mac_sys`.
@@ -178,6 +237,31 @@ This project does not yet maintain long-lived release branches.
   an ELA `RLE_W` parameter, off by default). fcapz 0.5.0 host tools are
   recommended; 0.4.9 still reads these bitstreams.
 
+- `udp_blast`: `USEC_TICK_CYCLES` is 10 bits wide (was 7), so the iperf2
+  timestamp tick works up to 1023 cycles per microsecond (312 for the
+  ZCU106 demo at 312.5 MHz). Existing values are unchanged. Verilog and
+  VHDL, proven equivalent.
+- `zcu106_eth_demo`: new `CLK_FREQ_HZ` parameter (default 125 MHz) for the
+  MAC's PAUSE and MDIO timing and the blast timestamp tick, and one register
+  stage on the MAC's RX stream ahead of the L3 blocks (one more cycle of
+  receive latency), which lets the demo meet timing at 312.5 MHz.
+- ZCU106 stream test (EIO layout 2; rebuild the stream bitstream). The
+  checker in `sfp_stream_node` counts a duplicate or reordered frame in a new
+  `rx_seqerr` instead of letting it cancel an earlier gap in `rx_lost`, and
+  checks the sending node's ID (new `PEER_ID` parameter); a frame that ends
+  on a rate window's last cycle now counts in the next window instead of in
+  neither. `zcu106_stream_top` counts GT / MAC resets on the free-running
+  50 MHz clock, which no reset of the MACs clears. `sfp_stream_test.py` fails
+  a run on any duplicate, reorder or reset, checks that each side sent 99%
+  of line rate over the whole run, prints the bit error rate only for a
+  clean run and with the exact bound, rejects lengths outside 60..1514, and
+  writes nothing to the EIO until the marker and layout show the stream
+  image.
+- `axis_wide_cdc`: the header states its limits. The cut-through GMII
+  transmitter needs the TX FIFO to cover the pointer synchronizers' round
+  trip, which is verified only at the default depth for 4 bytes at 125 MHz
+  against 312.5 MHz; and the two resets must be asserted together.
+
 ### Known issues
 
 - `rgmii_if`: its TXC-domain speed and TX-reset synchronizers (`spd_s1`,
@@ -196,6 +280,10 @@ This project does not yet maintain long-lived release branches.
 
 ### Fixed
 
+- **`eth_pause` timed `CTRL[4:3]` = `11` as 10M.** The rest of the RGMII path
+  (`gmii_cdc`, `rgmii_if`) treats the reserved code `11` as 1G, so a received
+  PAUSE frame held TX 100x too long. `11` now takes the 1G quantum. New
+  `ETH-PAUSE-SPEED` checks the hold-off for all four codes.
 - Arty demo and L3 helpers, hardening after an external probe of the demo:
   - The Arty `test_sequencer` (Verilog and VHDL) enabled the MAC with CTRL
     `0x07`, so the demo ran in promiscuous mode and answered frames sent to

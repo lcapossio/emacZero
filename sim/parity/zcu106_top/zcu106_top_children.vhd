@@ -58,6 +58,91 @@ begin
     O <= st(0);
 end architecture standin;
 
+-- UltraScale+ MMCM, only the generics zcu106_top sets (see the Verilog twin).
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
+
+entity MMCME4_BASE is
+    generic (
+        CLKFBOUT_MULT_F  : real    := 5.000;
+        CLKIN1_PERIOD    : real    := 0.000;
+        CLKOUT0_DIVIDE_F : real    := 1.000;
+        DIVCLK_DIVIDE    : integer := 1
+    );
+    port (
+        CLKFBOUT  : out std_ulogic;
+        CLKFBOUTB : out std_ulogic;
+        CLKOUT0   : out std_ulogic;
+        CLKOUT0B  : out std_ulogic;
+        CLKOUT1   : out std_ulogic;
+        CLKOUT1B  : out std_ulogic;
+        CLKOUT2   : out std_ulogic;
+        CLKOUT2B  : out std_ulogic;
+        CLKOUT3   : out std_ulogic;
+        CLKOUT3B  : out std_ulogic;
+        CLKOUT4   : out std_ulogic;
+        CLKOUT5   : out std_ulogic;
+        CLKOUT6   : out std_ulogic;
+        LOCKED    : out std_ulogic;
+        CLKFBIN   : in  std_ulogic;
+        CLKIN1    : in  std_ulogic;
+        PWRDWN    : in  std_ulogic;
+        RST       : in  std_ulogic
+    );
+end entity MMCME4_BASE;
+
+architecture standin of MMCME4_BASE is
+    function r32(x : real) return std_logic_vector is
+    begin
+        return std_logic_vector(to_signed(integer(x * 1000.0), 32));
+    end function r32;
+    constant GEN_FP : std_logic_vector(127 downto 0) :=
+        std_logic_vector(to_signed(DIVCLK_DIVIDE, 32)) & r32(CLKOUT0_DIVIDE_F) &
+        r32(CLKIN1_PERIOD) & r32(CLKFBOUT_MULT_F);
+    signal st : std_logic_vector(129 downto 0);
+begin
+    process (CLKIN1)
+    begin
+        if rising_edge(CLKIN1) then
+            st <= (st(128 downto 0) & st(129)) xor (PWRDWN & RST & GEN_FP)
+                  xor ((st(39 downto 0) & st(129 downto 40)) and
+                       (st(79 downto 0) & st(129 downto 80)));
+        end if;
+    end process;
+
+    CLKFBOUT  <= st(0);
+    CLKFBOUTB <= st(1);
+    CLKOUT0   <= st(2) xor CLKFBIN;
+    CLKOUT0B  <= st(3);
+    CLKOUT1   <= st(4);
+    CLKOUT1B  <= st(5);
+    CLKOUT2   <= st(6);
+    CLKOUT2B  <= st(7);
+    CLKOUT3   <= st(8);
+    CLKOUT3B  <= st(9);
+    CLKOUT4   <= st(10);
+    CLKOUT5   <= st(11);
+    CLKOUT6   <= st(12);
+    LOCKED    <= st(13);
+end architecture standin;
+
+-- A wire, as on silicon.
+library ieee;
+use ieee.std_logic_1164.all;
+
+entity BUFG is
+    port (
+        O : out std_ulogic;
+        I : in  std_ulogic
+    );
+end entity BUFG;
+
+architecture standin of BUFG is
+begin
+    O <= I;
+end architecture standin;
+
 -- ---- fpga/zcu106/rtl/i2c_init.v -----------------------------------------------
 library ieee;
 use ieee.std_logic_1164.all;
@@ -259,6 +344,147 @@ begin
     an_interrupt  <= st(18);
     status_vector <= st(34 downto 19);
     gtpowergood   <= st(35);
+end architecture standin;
+
+-- ---- the same IP at 2500BASE-X (no auto-negotiation, so no AN ports) ---------
+library ieee;
+use ieee.std_logic_1164.all;
+
+entity pcs_pma_2500basex is
+    port (
+        gtrefclk_p             : in  std_logic;
+        gtrefclk_n             : in  std_logic;
+        gtrefclk_out           : out std_logic;
+        txp                    : out std_logic;
+        txn                    : out std_logic;
+        rxp                    : in  std_logic;
+        rxn                    : in  std_logic;
+        resetdone              : out std_logic;
+        userclk_out            : out std_logic;
+        userclk2_out           : out std_logic;
+        rxuserclk_out          : out std_logic;
+        rxuserclk2_out         : out std_logic;
+        independent_clock_bufg : in  std_logic;
+        pma_reset_out          : out std_logic;
+        mmcm_locked_out        : out std_logic;
+        gmii_txd               : in  std_logic_vector(7 downto 0);
+        gmii_tx_en             : in  std_logic;
+        gmii_tx_er             : in  std_logic;
+        gmii_rxd               : out std_logic_vector(7 downto 0);
+        gmii_rx_dv             : out std_logic;
+        gmii_rx_er             : out std_logic;
+        gmii_isolate           : out std_logic;
+        configuration_vector   : in  std_logic_vector(4 downto 0);
+        status_vector          : out std_logic_vector(15 downto 0);
+        reset                  : in  std_logic;
+        gtpowergood            : out std_logic;
+        signal_detect          : in  std_logic
+    );
+end entity pcs_pma_2500basex;
+
+architecture standin of pcs_pma_2500basex is
+    signal st  : std_logic_vector(32 downto 0);
+    signal din : std_logic_vector(32 downto 0);
+    signal ck  : std_logic_vector(5 downto 0);
+begin
+    process (gtrefclk_p)
+    begin
+        if rising_edge(gtrefclk_p) then
+            ck <= (ck(4 downto 0) & ck(5)) xor (gtrefclk_n & "00000");
+        end if;
+    end process;
+    gtrefclk_out   <= ck(0);
+    userclk_out    <= ck(1);
+    userclk2_out   <= ck(2);
+    rxuserclk_out  <= ck(3);
+    rxuserclk2_out <= ck(4);
+
+    din <= (13 downto 0 => '0') & rxp & rxn & gmii_txd & gmii_tx_en & gmii_tx_er &
+           configuration_vector & reset & signal_detect;
+    process (independent_clock_bufg)
+    begin
+        if rising_edge(independent_clock_bufg) then
+            st <= (st(31 downto 0) & st(32)) xor din;
+        end if;
+    end process;
+
+    txp             <= st(0);
+    txn             <= st(1);
+    resetdone       <= st(2);
+    pma_reset_out   <= st(3);
+    mmcm_locked_out <= st(4);
+    gmii_rxd        <= st(12 downto 5);
+    gmii_rx_dv      <= st(13);
+    gmii_rx_er      <= st(14);
+    gmii_isolate    <= st(15);
+    status_vector   <= st(31 downto 16);
+    gtpowergood     <= st(32);
+end architecture standin;
+
+library ieee;
+use ieee.std_logic_1164.all;
+
+entity pcs_pma_2500basex_ns is
+    port (
+        gtrefclk               : in  std_logic;
+        txp                    : out std_logic;
+        txn                    : out std_logic;
+        rxp                    : in  std_logic;
+        rxn                    : in  std_logic;
+        resetdone              : out std_logic;
+        cplllock               : out std_logic;
+        mmcm_reset             : out std_logic;
+        txoutclk               : out std_logic;
+        rxoutclk               : out std_logic;
+        userclk                : in  std_logic;
+        userclk2               : in  std_logic;
+        rxuserclk              : in  std_logic;
+        rxuserclk2             : in  std_logic;
+        independent_clock_bufg : in  std_logic;
+        pma_reset              : in  std_logic;
+        mmcm_locked            : in  std_logic;
+        gmii_txd               : in  std_logic_vector(7 downto 0);
+        gmii_tx_en             : in  std_logic;
+        gmii_tx_er             : in  std_logic;
+        gmii_rxd               : out std_logic_vector(7 downto 0);
+        gmii_rx_dv             : out std_logic;
+        gmii_rx_er             : out std_logic;
+        gmii_isolate           : out std_logic;
+        configuration_vector   : in  std_logic_vector(4 downto 0);
+        status_vector          : out std_logic_vector(15 downto 0);
+        reset                  : in  std_logic;
+        gtpowergood            : out std_logic;
+        signal_detect          : in  std_logic
+    );
+end entity pcs_pma_2500basex_ns;
+
+architecture standin of pcs_pma_2500basex_ns is
+    signal st  : std_logic_vector(34 downto 0);
+    signal din : std_logic_vector(34 downto 0);
+begin
+    din <= (8 downto 0 => '0') & gtrefclk & rxp & rxn & userclk & userclk2 & rxuserclk &
+           rxuserclk2 & pma_reset & mmcm_locked & gmii_txd & gmii_tx_en & gmii_tx_er &
+           configuration_vector & reset & signal_detect;
+    process (independent_clock_bufg)
+    begin
+        if rising_edge(independent_clock_bufg) then
+            st <= (st(33 downto 0) & st(34)) xor din;
+        end if;
+    end process;
+
+    txp           <= st(0);
+    txn           <= st(1);
+    resetdone     <= st(2);
+    cplllock      <= st(3);
+    mmcm_reset    <= st(4);
+    txoutclk      <= st(5);
+    rxoutclk      <= st(6);
+    gmii_rxd      <= st(14 downto 7);
+    gmii_rx_dv    <= st(15);
+    gmii_rx_er    <= st(16);
+    gmii_isolate  <= st(17);
+    status_vector <= st(33 downto 18);
+    gtpowergood   <= st(34);
 end architecture standin;
 
 -- ---- fcapz/rtl/fcapz_ejtagaxi_xilinxus.v --------------------------------------
@@ -464,16 +690,20 @@ end architecture standin;
 -- ---- fpga/zcu106/rtl/zcu106_eth_demo.v ----------------------------------------
 library ieee;
 use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
 
 entity zcu106_eth_demo is
     generic (
         OUR_MAC           : std_logic_vector(47 downto 0) := x"020000000001";
         UDP_ECHO_PORT     : std_logic_vector(15 downto 0) := x"270F";
-        BLAST_START_DELAY : std_logic_vector(31 downto 0) := x"07735940"
+        BLAST_START_DELAY : std_logic_vector(31 downto 0) := x"07735940";
+        GMII_LINE_RATE    : integer := 1000;
+        CLK_FREQ_HZ       : integer := 125000000
     );
     port (
         clk                : in  std_logic;
         rst_n              : in  std_logic;
+        gmii_clk           : in  std_logic;
         gmii_txd           : out std_logic_vector(7 downto 0);
         gmii_tx_en         : out std_logic;
         gmii_tx_er         : out std_logic;
@@ -505,25 +735,37 @@ entity zcu106_eth_demo is
 end entity zcu106_eth_demo;
 
 architecture standin of zcu106_eth_demo is
-    signal st  : std_logic_vector(164 downto 0);
+    constant G_RATE : std_logic_vector(31 downto 0) :=
+        std_logic_vector(to_signed(GMII_LINE_RATE, 32));
+    constant G_CLK : std_logic_vector(31 downto 0) :=
+        std_logic_vector(to_signed(CLK_FREQ_HZ, 32));
+    signal st  : std_logic_vector(228 downto 0);
     signal din : std_logic_vector(68 downto 0);
-    signal fp  : std_logic_vector(95 downto 0);
+    signal fp  : std_logic_vector(159 downto 0);
+    signal sg  : std_logic_vector(9 downto 0);
 begin
     din <= rst_n & gmii_rxd & gmii_rx_dv & gmii_rx_er &
            s_axi_awaddr & s_axi_awvalid & s_axi_wdata & s_axi_wstrb & s_axi_wvalid &
            s_axi_bready & s_axi_araddr & s_axi_arvalid & s_axi_rready &
            blast_frames_clear;
-    fp  <= OUR_MAC & UDP_ECHO_PORT & BLAST_START_DELAY;
+    fp  <= G_CLK & G_RATE & OUR_MAC & UDP_ECHO_PORT & BLAST_START_DELAY;
     process (clk)
     begin
         if rising_edge(clk) then
-            st <= (st(163 downto 0) & st(164)) xor (din & fp);
+            st <= (st(227 downto 0) & st(228)) xor (din & fp);
         end if;
     end process;
 
-    gmii_txd      <= st(7 downto 0);
-    gmii_tx_en    <= st(8);
-    gmii_tx_er    <= st(9);
+    process (gmii_clk)
+    begin
+        if rising_edge(gmii_clk) then
+            sg <= (sg(8 downto 0) & sg(9)) xor (gmii_rxd & gmii_rx_dv & gmii_rx_er);
+        end if;
+    end process;
+
+    gmii_txd      <= sg(7 downto 0);
+    gmii_tx_en    <= sg(8);
+    gmii_tx_er    <= sg(9);
     rx_frame      <= st(10);
     tx_frame      <= st(11);
     s_axi_awready <= st(12);
@@ -540,13 +782,18 @@ end architecture standin;
 -- ---- fpga/zcu106/rtl/sfp_lb_tester.v ------------------------------------------
 library ieee;
 use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
 
 entity sfp_lb_tester is
+    generic (
+        GMII_LINE_RATE : integer := 1000
+    );
     port (
         clk        : in  std_logic;
         rst_n      : in  std_logic;
         ctrl       : in  std_logic_vector(3 downto 0);
         link_ok    : in  std_logic;
+        gmii_clk   : in  std_logic;
         gmii_txd   : out std_logic_vector(7 downto 0);
         gmii_tx_en : out std_logic;
         gmii_tx_er : out std_logic;
@@ -560,10 +807,14 @@ entity sfp_lb_tester is
 end entity sfp_lb_tester;
 
 architecture standin of sfp_lb_tester is
+    constant G_RATE : std_logic_vector(31 downto 0) :=
+        std_logic_vector(to_signed(GMII_LINE_RATE, 32));
     signal st  : std_logic_vector(395 downto 0);
     signal din : std_logic_vector(395 downto 0);
+    signal sg  : std_logic_vector(9 downto 0);
 begin
-    din <= (379 downto 0 => '0') & rst_n & ctrl & link_ok & gmii_rxd & gmii_rx_dv & gmii_rx_er;
+    din <= (347 downto 0 => '0') & G_RATE & rst_n & ctrl & link_ok &
+           gmii_rxd & gmii_rx_dv & gmii_rx_er;
     process (clk)
     begin
         if rising_edge(clk) then
@@ -571,9 +822,16 @@ begin
         end if;
     end process;
 
-    gmii_txd   <= st(7 downto 0);
-    gmii_tx_en <= st(8);
-    gmii_tx_er <= st(9);
+    process (gmii_clk)
+    begin
+        if rising_edge(gmii_clk) then
+            sg <= (sg(8 downto 0) & sg(9)) xor (gmii_rxd & gmii_rx_dv & gmii_rx_er);
+        end if;
+    end process;
+
+    gmii_txd   <= sg(7 downto 0);
+    gmii_tx_en <= sg(8);
+    gmii_tx_er <= sg(9);
     status     <= st(393 downto 10);
     ok_pulse   <= st(394);
     bad_pulse  <= st(395);

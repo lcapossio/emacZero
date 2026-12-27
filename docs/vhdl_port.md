@@ -6,7 +6,7 @@ its Verilog original with the [translateHDL](https://github.com/lcapossio/transl
 parity ladder, whose main evidence is a formal sequential-equivalence proof
 (Yosys `equiv_induct`).
 
-Status: all 20 modules of `rtl/eth_mac_sys.f` are ported, on `feat/vhdl-port`.
+Status: all 22 modules of `rtl/eth_mac_sys.f` are ported, on `feat/vhdl-port`.
 Every proof is against the Verilog of v0.2.0 (23d39e8). So are the `rtl/net/`
 L3 add-ons except `net_rx`, and the board modules of the Arty A7 and ZCU106
 designs except `arty_tx_arbiter`, `arty_a7_top` and `zcu106_eth_demo` (see
@@ -24,6 +24,7 @@ wherever it is enabled. Parameters not listed are the Verilog defaults.
 | `csum_calc` | default | 10% |
 | `sync_fifo` | DW=4/AW=2, DW=11/AW=3 | 10% |
 | `async_fifo` | DW=4/AW=2, DW=10/AW=3; RAM_STYLE DISTRIBUTED and BLOCK | 10% |
+| `axis_wide_cdc` | USER_BYTES 4 and 2, FIFO_ADDR_WIDTH=2, real `async_fifo` on both sides | 10% |
 | `ddr_output` | SIM, INTEL_CYCLONE, XILINX_7SERIES, XILINX_ULTRASCALE_PLUS (NONE: output deliberately undriven, L0/L1/L4 only) | 10% (vendor targets: n/a) |
 | `ddr_input` | SIM, INTEL_CYCLONE, XILINX_7SERIES, XILINX_ULTRASCALE_PLUS (NONE: output deliberately undriven, L0/L1/L4 only) | 10% (vendor targets: n/a) |
 | `gmii_if` | SIM, INTEL_CYCLONE (no logic of its own depends on the target; the Xilinx DDR branches are proven in `ddr_output`) | 10% |
@@ -33,14 +34,14 @@ wherever it is enabled. Parameters not listed are the Verilog defaults.
 | `mdio_master` | default, CLK_FREQ_HZ 125 MHz and 1 MHz | 25% |
 | `axilite_regs` | MCAST_HASH_FILTER 0 and 1, CAPS bits set, TXRX_EN_AT_RESET 0 and 1 | 40% |
 | `eth_stats` | default, STAT_CNT_W=3 | 10% |
-| `eth_pause` | default, two TICK_DIV sets (incl. 0 and 17-bit dividers) | 35% |
+| `eth_pause` | default, two TICK_DIV sets (incl. 0 and 17-bit dividers); speed code 11 decodes as full rate | 35% |
 | `eth_pause_rx` | RX_NIBBLE 0 and 1 | 30% |
 | `eth_mac_tx` | MAX_FRAME 1518, 9018 and 60 | 10% |
 | `eth_mac_rx` | MCAST_HASH_FILTER × RX_CSUM_OFFLOAD, RX FIFO AW 2 to 4 | 10% |
 | `tx_csum_off` | MAX_FRAME 6/20/60, buffer AW 3 to 6 | 10% |
 | `gmii_cdc` | default, MAX_FRAME=1518 | 10% |
 | `eth_mac` | MAX_FRAME=1518, MII_DEBUG=0, flattened | 15% |
-| `eth_mac_sys` | PHY_INTERFACE MII (100 MHz), GMII and RGMII (125 MHz), MAX_FRAME=1518, TXRX_EN_AT_RESET 0 (and 1 on MII), flattened | 15% |
+| `eth_mac_sys` | PHY_INTERFACE MII (100 MHz), GMII and RGMII (125 MHz), MAX_FRAME=1518, TXRX_EN_AT_RESET 0 (and 1 on MII), GMII_LINE_RATE 2500 on GMII, flattened | 15% |
 
 Not proven:
 - `MII_DEBUG=1`. Its debug capture arrays are split per word by Yosys and kept
@@ -69,7 +70,7 @@ The L3 files are listed in `rtl/eth_mac_sys_l3_vhdl.f` (FuseSoC fileset
 | --- | --- | --- |
 | `icmp_echo` | MAX_LEN 12, 15, 20 (production 1480: L4 only) | 10% |
 | `udp_echo` | BUF_SIZE 6, 8 and 16 against a generated golden (see below); BUF_SIZE 8 with LISTEN_PORT 9999 (production 1536: L4 only) | 10% |
-| `udp_blast` | default, START_DELAY_CYCLES 4 / 100M / 125M / 2^32-1, USEC_TICK_CYCLES 125 and 200 | 45% |
+| `udp_blast` | default, START_DELAY_CYCLES 4 / 100M / 125M / 312.5M / 2^32-1, USEC_TICK_CYCLES 125, 312 and 1100 | 45% |
 | `udp_blast_trigger` | default, and all four parameters changed (ports, count, payload) | 10% |
 | `udp_iperf_sink` | LISTEN_PORT 0 (any port) and 5001 | 10% |
 | `udp_stats_reply` | default | 60% |
@@ -80,9 +81,9 @@ The L3 files are listed in `rtl/eth_mac_sys_l3_vhdl.f` (FuseSoC fileset
 | `test_sequencer` (Arty) | default, CLK_FREQ 125 MHz, against a generated golden (see below) | 15% |
 | `gmii_lb_selftest` (Arty) | default, children stood in | 15% |
 | `rgmii_lb_selftest` (Arty) | IDELAY_INIT 0 and 26, children and primitives stood in, on a split-pad model (see below) | 15% |
-| `sfp_lb_tester` (ZCU106) | default, `eth_mac_sys` stood in | 35% |
+| `sfp_lb_tester` (ZCU106) | GMII_LINE_RATE 1000 and 2500, `eth_mac_sys` stood in | 35% |
 | `i2c_init` (ZCU106) | production dividers and delays, defaults, small dividers, zero delays | 30% |
-| `zcu106_top` (ZCU106) | REFCLK_SI5328 0 and 1, with and without `ZCU106_SFP1_LB`, children stood in | 10% |
+| `zcu106_top` (ZCU106) | REFCLK_SI5328 0 and 1, and LINE_RATE_2G5=1 (Si570), with and without `ZCU106_SFP1_LB`; LINE_RATE_2G5=2 (Si570) without it; children stood in | 10% |
 
 Vector-typed parameters (`LISTEN_PORT` and the other UDP ports) cannot be set
 from a manifest, and neither can a negative integer, so those values go
@@ -90,8 +91,8 @@ through one-instance wrapper pairs in the module's `sim/parity/` directory, as
 `async_fifo`'s `RAM_STYLE` does.
 
 `udp_blast`'s `START_DELAY_CYCLES` and `USEC_TICK_CYCLES` are `integer`
-generics, where the Verilog has `[31:0]` and `[6:0]` parameters. The VHDL
-takes the value modulo 2^32 (2^7), so a delay of 2^31 cycles or more is
+generics, where the Verilog has `[31:0]` and `[9:0]` parameters. The VHDL
+takes the value modulo 2^32 (2^10), so a delay of 2^31 cycles or more is
 passed as the negative integer with the same 32 bits (2^32-1 is -1).
 
 Not proven, and why:

@@ -11,8 +11,9 @@
 //
 // Each datagram carries the 12-byte iperf2 UDP_datagram header
 // (id + tv_sec + tv_usec) so an iperf2 -u -s server on the receiver can
-// parse and count packets natively. The default timestamp tick assumes the
-// Arty 100 MHz system clock: 100 cycles per microsecond.
+// parse and count packets natively. USEC_TICK_CYCLES is the number of clk
+// cycles per microsecond of the timestamp (up to 1023); the default assumes
+// the Arty 100 MHz system clock.
 //
 // IP header checksum is computed once at start (all fields except total_len
 // are constant; total_len is constant within a blast, so the IP csum is
@@ -23,7 +24,7 @@
 
 module udp_blast #(
     parameter [31:0] START_DELAY_CYCLES = 32'd0,
-    parameter [6:0]  USEC_TICK_CYCLES   = 7'd100
+    parameter [9:0]  USEC_TICK_CYCLES   = 10'd100
 )(
     input  wire        clk,
     input  wire        rst_n,
@@ -104,7 +105,7 @@ module udp_blast #(
 
     // iperf2 sequence number (32-bit, wraps)
     reg [31:0] seq_cnt;
-    reg [6:0]  usec_tick_cnt;
+    reg [9:0]  usec_tick_cnt;
     reg [31:0] ts_sec_cnt;
     reg [31:0] ts_usec_cnt;
     reg [31:0] ts_sec_lat;
@@ -130,7 +131,7 @@ module udp_blast #(
             ip_id_cnt   <= 16'd1;
             ip_id_lat   <= 16'd1;
             seq_cnt     <= 32'd0;
-            usec_tick_cnt <= 7'd0;
+            usec_tick_cnt <= 10'd0;
             ts_sec_cnt  <= 32'd0;
             ts_usec_cnt <= 32'd0;
             ts_sec_lat  <= 32'd0;
@@ -142,8 +143,8 @@ module udp_blast #(
             src_last    <= 1'b0;
             tx_start    <= 1'b0;
         end else begin
-            if (usec_tick_cnt == USEC_TICK_CYCLES - 7'd1) begin
-                usec_tick_cnt <= 7'd0;
+            if (usec_tick_cnt == USEC_TICK_CYCLES - 10'd1) begin
+                usec_tick_cnt <= 10'd0;
                 if (ts_usec_cnt == 32'd999999) begin
                     ts_usec_cnt <= 32'd0;
                     ts_sec_cnt  <= ts_sec_cnt + 32'd1;
@@ -151,7 +152,7 @@ module udp_blast #(
                     ts_usec_cnt <= ts_usec_cnt + 32'd1;
                 end
             end else begin
-                usec_tick_cnt <= usec_tick_cnt + 7'd1;
+                usec_tick_cnt <= usec_tick_cnt + 10'd1;
             end
             enable_d <= enable;
             pkt_done_pulse <= 1'b0;

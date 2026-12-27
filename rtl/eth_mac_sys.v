@@ -26,6 +26,14 @@
 // the real clk frequency: a build that can run at 1G (GMII, or RGMII with
 // RGMII_SPEEDS other than "10_100") fails elaboration below 125 MHz, and the
 // PAUSE-quantum and MDC dividers are derived from it.
+//
+// 2.5G: GMII_LINE_RATE = 2500 marks a GMII build whose media clock runs at
+// 312.5 MHz (one byte per clock, e.g. a 2500BASE-X PCS/PMA core). The datapath
+// is unchanged; only the PAUSE quantum (512 bit times = 204.8 ns) differs.
+// clk still moves one byte per cycle, so wire-rate 2.5G needs clk at
+// 312.5 MHz too; a slower clk caps throughput at one byte per clk. To keep
+// the user logic slower and wider, put axis_wide_cdc in front of the AXIS
+// ports (e.g. 32 bits at 125 MHz).
 // =============================================================================
 
 module eth_mac_sys #(
@@ -58,7 +66,10 @@ module eth_mac_sys #(
     // sends nor delivers frames until software has programmed the MAC address
     // and set them. 1 = both set at reset, so TX and RX run without software
     // (the pre-0.3 behaviour, for designs with no CPU).
-    parameter TXRX_EN_AT_RESET  = 0
+    parameter TXRX_EN_AT_RESET  = 0,
+    // GMII line rate in Mb/s: 1000, or 2500 (GMII only). Sets the PAUSE
+    // quantum; see header. Last, so positional instantiations keep working.
+    parameter GMII_LINE_RATE    = 1000
 )(
     input  wire        clk,           // system clock, CLK_FREQ_HZ
     input  wire        rst_n,
@@ -447,6 +458,11 @@ module eth_mac_sys #(
             EMACZERO_CONFIG_ERROR_1G_needs_CLK_FREQ_HZ_at_least_125MHz_or_RGMII_SPEEDS_10_100
                 u_clk_freq_too_low ();
         end
+        if (!((GMII_LINE_RATE == 1000) ||
+              ((GMII_LINE_RATE == 2500) && (PHY_INTERFACE == "GMII")))) begin : gen_rate_check
+            EMACZERO_CONFIG_ERROR_GMII_LINE_RATE_must_be_1000_or_2500_with_GMII
+                u_bad_line_rate ();
+        end
     endgenerate
 
     // PAUSE quantum = 512 bit times: 512 ns at 1G, 5.12 us at 100M, 51.2 us at
@@ -463,6 +479,12 @@ module eth_mac_sys #(
     localparam [15:0] PAUSE_DIV_1G   = P1G_Q + ((P1G_R != 0) ? 1 : 0);
     localparam [15:0] PAUSE_DIV_100M = 2 * P100M_Q + (2 * P100M_R + 390_624) / 390_625;
     localparam [15:0] PAUSE_DIV_10M  = 4 * P10M_Q  + (4 * P10M_R  +  78_124) /  78_125;
+    // 2.5G: 204.8 ns = ceil(2f / 9765625) (64 at 312.5 MHz, 26 at 125 MHz).
+    // GMII pins cfg_speed_eff to 00, so the full-rate divider carries it.
+    localparam P2G5_Q  = CLK_FREQ_HZ / 9_765_625;
+    localparam P2G5_R  = CLK_FREQ_HZ % 9_765_625;
+    localparam [15:0] PAUSE_DIV_2G5  = 2 * P2G5_Q + (2 * P2G5_R + 9_765_624) / 9_765_625;
+    localparam [15:0] PAUSE_DIV_FULL = (GMII_LINE_RATE == 2500) ? PAUSE_DIV_2G5 : PAUSE_DIV_1G;
 
     // Automatic PAUSE compares the RX FIFO level with 20-bit thresholds; the
     // highest usable XOFF is the FIFO's admission watermark (depth - 4).
@@ -475,7 +497,7 @@ module eth_mac_sys #(
     endgenerate
 
     eth_pause #(
-        .TICK_DIV_1G   (PAUSE_DIV_1G),
+        .TICK_DIV_1G   (PAUSE_DIV_FULL),
         .TICK_DIV_100M (PAUSE_DIV_100M),
         .TICK_DIV_10M  (PAUSE_DIV_10M),
         .LEVEL_W       (RX_AXIS_ADDR_WIDTH + 1),

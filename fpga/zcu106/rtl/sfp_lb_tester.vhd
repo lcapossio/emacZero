@@ -72,13 +72,19 @@ use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
 entity sfp_lb_tester is
+    generic (
+        -- Line rate on gmii_clk in Mb/s (1000 or 2500); sets the PAUSE quantum.
+        GMII_LINE_RATE : integer := 1000
+    );
     port (
-        clk        : in  std_logic;                       -- 125 MHz
+        clk        : in  std_logic;                       -- 125 MHz: MAC system clock and tester
         rst_n      : in  std_logic;
         ctrl       : in  std_logic_vector(3 downto 0);
-        link_ok    : in  std_logic;                       -- both 1000BASE-X links up
+        link_ok    : in  std_logic;                       -- both links up (any domain; synced here)
 
-        -- GMII to the PCS/PMA (clk domain)
+        -- GMII to the PCS/PMA, on gmii_clk: the PCS/PMA userclk2 (125 MHz at 1G,
+        -- 312.5 MHz at 2.5G). At 1G it may be the same clock as clk.
+        gmii_clk   : in  std_logic;
         gmii_txd   : out std_logic_vector(7 downto 0);
         gmii_tx_en : out std_logic;
         gmii_tx_er : out std_logic;
@@ -130,11 +136,11 @@ architecture rtl of sfp_lb_tester is
     -- =========================================================================
     -- Control synchronizers (static levels, so bitwise synchronizers are fine)
     -- =========================================================================
-    signal ctrl_s0, ctrl_s1 : std_logic_vector(3 downto 0);
+    signal ctrl_s0, ctrl_s1 : std_logic_vector(4 downto 0);
     attribute ASYNC_REG : string;
     attribute ASYNC_REG of ctrl_s0 : signal is "TRUE";
     attribute ASYNC_REG of ctrl_s1 : signal is "TRUE";
-    signal run, clr, neg_en, short : std_logic;
+    signal link_up, run, clr, neg_en, short : std_logic;
 
     -- =========================================================================
     -- Tester MAC
@@ -185,8 +191,15 @@ architecture rtl of sfp_lb_tester is
     signal short_step : unsigned(4 downto 0);  -- 0..17
 
     -- GMII fault injection after the MAC: at frame byte 42 (GMII byte 50,
-    -- after preamble and SFD), flip bit 4 (bad FCS) or assert tx_er
-    signal gbyte  : unsigned(11 downto 0);
+    -- after preamble and SFD), flip bit 4 (bad FCS) or assert tx_er. This
+    -- runs on gmii_clk. The two enables are set before the request enters
+    -- the MAC and held until its transaction ends, so a two-flop sync has
+    -- them settled long before the frame leaves the MAC's TX FIFO.
+    signal inj_fcs_c, inj_txer_c : std_logic;
+    signal inj_s0, inj_s1 : std_logic_vector(1 downto 0);
+    attribute ASYNC_REG of inj_s0 : signal is "TRUE";
+    attribute ASYNC_REG of inj_s1 : signal is "TRUE";
+    signal gbyte  : unsigned(11 downto 0) := (others => '0');
     signal inject : std_logic;
 
     signal udp_sport : std_logic_vector(15 downto 0);
@@ -245,10 +258,11 @@ begin
     process (clk)
     begin
         if rising_edge(clk) then
-            ctrl_s0 <= ctrl;
+            ctrl_s0 <= link_ok & ctrl;
             ctrl_s1 <= ctrl_s0;
         end if;
     end process;
+    link_up <= ctrl_s1(4);
     run    <= ctrl_s1(0);
     clr    <= ctrl_s1(1);
     neg_en <= ctrl_s1(2);
@@ -260,10 +274,11 @@ begin
     -- =========================================================================
     u_mac : entity work.eth_mac_sys
         generic map (
-            PHY_INTERFACE => "GMII",
-            MAX_FRAME     => 9018,        -- jumbo-capable (the old default)
-            CLK_FREQ_HZ   => 125_000_000,
-            TXRX_EN_AT_RESET => 1         -- TX/RX run from reset (the old default)
+            PHY_INTERFACE    => "GMII",
+            GMII_LINE_RATE   => GMII_LINE_RATE,
+            MAX_FRAME        => 9018,        -- jumbo-capable (the old default)
+            CLK_FREQ_HZ      => 125_000_000,
+            TXRX_EN_AT_RESET => 1            -- TX/RX run from reset (the old default)
         )
         port map (
             clk             => clk,
@@ -304,7 +319,7 @@ begin
             mii_rx_clk      => '0',
             mii_col         => '0',
             mii_crs         => '0',
-            clk_125         => clk,
+            clk_125         => gmii_clk,
             clk_125_90      => '0',
             clk_25          => '0',
             clk_2_5         => '0',
@@ -318,7 +333,7 @@ begin
             phy_gmii_tx_en  => mac_tx_en,
             phy_gmii_tx_er  => mac_tx_er,
             phy_gmii_txc    => open,
-            phy_gmii_rx_clk => clk,
+            phy_gmii_rx_clk => gmii_clk,
             phy_gmii_rxd    => gmii_rxd,
             phy_gmii_rx_dv  => gmii_rx_dv,
             phy_gmii_rx_er  => gmii_rx_er,
@@ -346,11 +361,18 @@ begin
     -- =========================================================================
     -- GMII fault injection
     -- =========================================================================
-    process (clk, rst_n)
+    inj_fcs_c  <= q_fcs  when kind = K_NEG else '0';
+    inj_txer_c <= q_txer when kind = K_NEG else '0';
+    process (gmii_clk)
     begin
-        if rst_n = '0' then
-            gbyte <= (others => '0');
-        elsif rising_edge(clk) then
+        if rising_edge(gmii_clk) then
+            inj_s0 <= inj_txer_c & inj_fcs_c;
+            inj_s1 <= inj_s0;
+        end if;
+    end process;
+    process (gmii_clk)
+    begin
+        if rising_edge(gmii_clk) then
             if mac_tx_en = '0' then
                 gbyte <= (others => '0');
             elsif gbyte /= x"FFF" then
@@ -358,11 +380,11 @@ begin
             end if;
         end if;
     end process;
-    inject     <= '1' when mac_tx_en = '1' and gbyte = 50 and kind = K_NEG else '0';
-    gmii_txd   <= mac_txd xor x"10" when (inject = '1' and q_fcs = '1') else
+    inject     <= '1' when mac_tx_en = '1' and gbyte = 50 else '0';
+    gmii_txd   <= mac_txd xor x"10" when (inject = '1' and inj_s1(0) = '1') else
                   mac_txd;
     gmii_tx_en <= mac_tx_en;
-    gmii_tx_er <= mac_tx_er or (inject and q_txer);
+    gmii_tx_er <= mac_tx_er or (inject and inj_s1(1));
 
     udp_sport <= x"C000" or ("0000" & std_logic_vector(seq(11 downto 0)));
     udp_len_w <= ip_len - 20;
@@ -635,7 +657,7 @@ begin
             -- ---------------- request side ----------------
             case state is
             when S_IDLE =>
-                if run = '1' and link_ok = '1' and init_done = '1' then
+                if run = '1' and link_up = '1' and init_done = '1' then
                     state <= S_PREP;
                 end if;
             when S_PREP =>

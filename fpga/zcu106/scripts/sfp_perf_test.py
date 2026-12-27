@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Leonardo Capossio - bard0 design
 #
 """
-sfp_perf_test.py - 1 Gb/s throughput test of the ZCU106 SFP0 demo from a host.
+sfp_perf_test.py - Throughput test of the ZCU106 SFP0 demo from a host.
 
 The demo (zcu106_eth_demo.v) has the throughput blocks of the Arty demo:
   UDP/9997  blast trigger: the FPGA sends a bounded, back-to-back burst of
@@ -29,7 +29,9 @@ sink counts a sequence gap and then an out-of-order packet. The tx checks
 pass when every packet and byte arrived; reorders are reported, not failed.
 
 Line rate for 1472-byte UDP payloads is 81,274 frames/s, 957.1 Mb/s of UDP
-payload (987 Mb/s of Ethernet frames, 1000 Mb/s on the wire).
+payload (987 Mb/s of Ethernet frames, 1000 Mb/s on the wire). With
+--line-rate 2500 (the 2g5full build, whose demo runs at 2.5G) the rates are
+2.5 times that: 203,186 frames/s, 2392.7 Mb/s of payload.
 
 The host NIC needs an address on the demo's subnet, e.g. 192.168.137.1/24.
 NIC counters are read with PowerShell on Windows and from sysfs on Linux
@@ -38,6 +40,7 @@ NIC counters are read with PowerShell on Windows and from sysfs on Linux
 Usage:
   python fpga/zcu106/scripts/sfp_perf_test.py --nic <interface>
   python fpga/zcu106/scripts/sfp_perf_test.py --nic <interface> --tests rx --count 5000000
+  python fpga/zcu106/scripts/sfp_perf_test.py --nic <interface> --line-rate 2500
 """
 
 import argparse
@@ -57,10 +60,11 @@ STATS_PORT = 9996
 LISTEN_PORT = 5002
 
 ETH_OVERHEAD = 14 + 20 + 8 + 4 + 8 + 12   # MAC hdr, IP, UDP, FCS, preamble, IFG
+LINE_RATE_MBPS = 1000                     # set from --line-rate in main()
 
 
 def line_rate_fps(payload):
-    return 125_000_000 / (payload + ETH_OVERHEAD)
+    return LINE_RATE_MBPS * 1e6 / 8 / (payload + ETH_OVERHEAD)
 
 
 def mbps(nbytes, secs):
@@ -329,7 +333,8 @@ def test_duplex(args):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="ZCU106 SFP0 1 Gb/s throughput test")
+    global LINE_RATE_MBPS
+    ap = argparse.ArgumentParser(description="ZCU106 SFP0 throughput test")
     ap.add_argument("--board", default=BOARD_IP)
     ap.add_argument("--nic", default=None,
                     help="host interface facing the board, for NIC counters")
@@ -340,7 +345,12 @@ def main():
                     help="pace host -> FPGA payload rate (0 = as fast as possible)")
     ap.add_argument("--listen-port", type=int, default=LISTEN_PORT)
     ap.add_argument("--idle-timeout", type=float, default=1.0)
+    ap.add_argument("--line-rate", type=int, choices=(1000, 2500), default=1000,
+                    help="the demo's line rate in Mb/s: 2500 for the 2g5full "
+                         "build (default 1000, also for the 2g5 build, whose "
+                         "demo runs at 1 Gb/s)")
     args = ap.parse_args()
+    LINE_RATE_MBPS = args.line_rate
 
     tests = [t.strip() for t in args.tests.split(",") if t.strip()]
     print("Board %s, NIC %s, line rate at 1472 B: %.0f frames/s, %.1f Mb/s payload"

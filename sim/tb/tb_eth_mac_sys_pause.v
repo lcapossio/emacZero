@@ -11,6 +11,8 @@
 //   - Frames injected on the RX pins: a valid PAUSE frame counts; one with a
 //     bad FCS, with rx_er, or shorter than 64 bytes does not.
 //   - Writing PAUSE_RX_CNT clears both PAUSE counters.
+// With TB_PAUSE_2G5 defined, the MAC is built with GMII_LINE_RATE = 2500, and
+// the hold-off must follow the 2.5G quantum (204.8 ns) instead of 512 ns.
 // Verilog 2001
 // =============================================================================
 `timescale 1ns / 1ps
@@ -54,6 +56,9 @@ module tb_eth_mac_sys_pause;
     eth_mac_sys #(
         .PHY_INTERFACE ("GMII"),
         .MAX_FRAME     (1518),
+`ifdef TB_PAUSE_2G5
+        .GMII_LINE_RATE (2500),
+`endif
         .CLK_FREQ_HZ   (125_000_000)
     ) uut (
         .clk            (sys_clk),
@@ -312,8 +317,14 @@ module tb_eth_mac_sys_pause;
         end
     endtask
 
-    // 1G pause quantum = 512 ns. QUANTA quanta = 51.2 us.
+    // Pause quantum: 512 ns at 1G, 204.8 ns at 2.5G, in whole 8 ns clk
+    // cycles (64 / 26). QUANTA quanta = 51.2 us / 20.8 us.
     localparam [15:0] QUANTA = 16'd100;
+`ifdef TB_PAUSE_2G5
+    localparam integer HOLD_NS = 100 * 26 * 8;
+`else
+    localparam integer HOLD_NS = 100 * 64 * 8;
+`endif
 
     initial begin
         pass_cnt = 0;
@@ -345,8 +356,8 @@ module tb_eth_mac_sys_pause;
         wait_wire(n0 + 1);
         delay_t = wire_start[n0] - tx_start_t;
         $display("      next frame started %0d ns after it was offered", delay_t);
-        check("rx_en: next frame held off by the received quanta (> 40 us)",
-              delay_t > 40_000);
+        check("rx_en: next frame held off by the received quanta",
+              delay_t > HOLD_NS - HOLD_NS / 10 && delay_t < HOLD_NS + 5_000);
 
         // ---- 2. Same without rx_en: counted, no hold-off ----
         axi_write(8'h84, 32'h0000_0001);       // tx_send only

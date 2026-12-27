@@ -80,7 +80,7 @@ across all three on every run.
 | `[0]` | `tx_en` | `0`* | TX path enable. While 0, `s_axis_tready` is held low and no new frame is taken. A change takes effect at the next frame boundary of `s_axis`: a frame part-way accepted when TX is disabled, or whose first beat the source is already offering, is still taken whole and sent. PAUSE frames are not gated. The source must still not leave gaps inside a frame: with `TX_CSUM_OFFLOAD=0` on GMII / RGMII the framer is cut-through, and a gap of 8 or more cycles aborts the frame with `tx_er`. |
 | `[1]` | `rx_en` | `0`* | RX path enable. While 0, `m_axis_tvalid` is held low and the MAC drains received frames itself. A change takes effect at the next frame boundary of the MAC's RX stream: a frame part-way out to `m_axis` when RX is disabled, or whose first beat `m_axis` is already offering, is still delivered whole (it still needs the sink's `tready`; `m_axis_tvalid` never drops before a handshake), and one part-way through when RX is enabled is drained whole, so the sink never gets a frame without its start or its TLAST. |
 | `[2]` | `promisc` | `0` | Accept frames regardless of dst-MAC. |
-| `[4:3]` | `speed` | `00` | `00` = 1G, `01` = 100M, `10` = 10M. |
+| `[4:3]` | `speed` | `00` | `00` = 1G, `01` = 100M, `10` = 10M. `11` is reserved and acts as `00`. Ignored on GMII builds. |
 | `[5]` | `full_duplex` | `1` | Informational only; MAC is full-duplex by construction. |
 | `[6]` | `jumbo_en` | `0` | Accept frames up to `MAX_FRAME` wire bytes instead of 1518 (1522 with an 802.1Q / 802.1ad tag). Both limits count the FCS; jumbo never lowers the limit below the standard one. |
 | `[7]` | `tx_csum_off` | `0` | TX checksum insertion when `TX_CSUM_OFFLOAD=1`: the IPv4 header checksum and the TCP / UDP / ICMP / ICMPv6 checksum are computed and written, whatever software put there, within the scope below (outside it the L4 field is left as software wrote it). Sampled at each frame's first byte, so it may change at any time. No datapath effect when the parameter is 0. |
@@ -290,7 +290,9 @@ Bits `[15:0]` are the quanta value loaded into the next PAUSE frame. One
 quantum is 512 bit-times of the current line rate. The receive-side pause
 timer takes the line rate from `CTRL[4:3]`, which resets to `00` (1G); on an
 MII build set it to `01` (100M) or `10` (10M) to match the link, or received
-quanta are timed 10x or 100x too short. GMII builds always use 1G.
+quanta are timed 10x or 100x too short. GMII builds ignore `CTRL[4:3]` and
+use the line rate set by the `GMII_LINE_RATE` parameter (1G, or 2.5G with a
+204.8 ns quantum).
 
 ## 0x8C / 0x90 - PAUSE_RX_CNT / PAUSE_TX_CNT
 
