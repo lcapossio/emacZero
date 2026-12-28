@@ -271,6 +271,10 @@ LINT_SOURCES = [
     "fpga/arty_a7/rtl/arp_responder.v",
     "fpga/zcu106/rtl/net_service64.v",
     "fpga/zcu106/rtl/zcu106_10g_lane.v",
+    "rtl/pcs100g_scrambler.v",
+    "rtl/pcs100g_tx.v",
+    "rtl/pcs100g_rx_lane.v",
+    "rtl/pcs100g_rx.v",
 ]
 
 LINT_SUPPRESS = [
@@ -302,6 +306,8 @@ VERILATOR_LINT_EXTRA_TOPS = [
     ("eth_mac_sys_10g", "rtl/eth_mac_sys_10g.f",
      "-GTX_CSUM_OFFLOAD=1", "-GRX_CSUM_OFFLOAD=1"),
     ("pcs10gbr", "rtl/eth_mac_sys_10g.f"),
+    ("pcs100g_tx", "rtl/pcs100g.f"),
+    ("pcs100g_rx", "rtl/pcs100g.f"),
 ]
 
 
