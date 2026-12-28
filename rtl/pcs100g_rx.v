@@ -3,7 +3,8 @@
 // =============================================================================
 // pcs100g_rx.v - 100GBASE-R PCS receive (IEEE 802.3 clause 82) from four
 // CAUI-4 lanes on GTYE4 transceivers in 64B/66B async gearbox mode, all on
-// one RXUSRCLK2 (multi-lane buffer bypass). Pairs with rtl/pcs100g_tx.v.
+// one RXUSRCLK2 (each lane's gearbox FIFO takes up its phase). Pairs with
+// rtl/pcs100g_tx.v.
 //
 //   pcs100g_rx_lane x4  superblock alignment (RXGEARBOXSLIP), block lock,
 //                       marker lock, BIP3; see the LIMITATION there

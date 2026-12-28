@@ -275,6 +275,12 @@ LINT_SOURCES = [
     "rtl/pcs100g_tx.v",
     "rtl/pcs100g_rx_lane.v",
     "rtl/pcs100g_rx.v",
+    "rtl/eth100g_crc.v",
+    "rtl/eth_mac_100g_tx.v",
+    "rtl/eth_mac_100g_rx.v",
+    "fpga/kcu116/rtl/eth100g_test_gen.v",
+    "fpga/kcu116/rtl/eth100g_test_chk.v",
+    "fpga/kcu116/rtl/eth100g_line_inject.v",
 ]
 
 LINT_SUPPRESS = [
@@ -308,6 +314,8 @@ VERILATOR_LINT_EXTRA_TOPS = [
     ("pcs10gbr", "rtl/eth_mac_sys_10g.f"),
     ("pcs100g_tx", "rtl/pcs100g.f"),
     ("pcs100g_rx", "rtl/pcs100g.f"),
+    ("eth_mac_100g_tx", "rtl/pcs100g.f"),
+    ("eth_mac_100g_rx", "rtl/pcs100g.f"),
 ]
 
 
