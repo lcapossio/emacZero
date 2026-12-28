@@ -192,7 +192,8 @@ for the reference and 16.4 M (195.3125 MHz) for the user clocks per
 - **cocotb suites** (`sim/cocotb`, `python run.py --suite NAME`):
   - `pcs100g_tx`, `pcs100g_tx_am1`, `pcs100g_loop`, `pcs100g_loop_noperm`:
     PCS TX against a Python model, then TX to RX through a lane model. Covers
-    lane skew and swap, bit errors (BIP), high BER and relock.
+    lane skew and swap, bit errors (BIP), high BER (including the exact
+    threshold at the window edges) and relock.
   - `eth100g_crc`: the FCS against zlib.crc32.
   - `eth_mac_100g_tx`, `eth_mac_100g_tx_dic3`, `eth_mac_100g_rx`: the MACs
     against a Python model (`lib/eth100g_seg.py`).

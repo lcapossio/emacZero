@@ -330,6 +330,11 @@ module pcs100g_rx #(
         end
     end
 
+    // ber_hit: the count including this cycle's errors reaches BER_COUNT
+    // (ber_n stops counting there). The last cycle of a window counts too:
+    // a window that reaches BER_COUNT in its last cycles raises hi_ber.
+    wire [8:0] ber_sum = {1'b0, ber_n} + {4'd0, shb};
+    wire       ber_hit = (ber_sum >= BER_COUNT);
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             ber_t  <= {BW{1'b0}};
@@ -337,15 +342,14 @@ module pcs100g_rx #(
             hi_ber <= 1'b0;
         end else begin
             if (ber_t == BER_CYCLES - 1) begin
-                ber_t <= {BW{1'b0}};
-                ber_n <= 8'd0;
-                if (ber_n < BER_COUNT)
-                    hi_ber <= 1'b0;
+                ber_t  <= {BW{1'b0}};
+                ber_n  <= 8'd0;
+                hi_ber <= ber_hit;
             end else begin
                 ber_t <= ber_t + 1'b1;
                 if (ber_n < BER_COUNT)
-                    ber_n <= ber_n + shb;
-                else
+                    ber_n <= ber_sum[7:0];
+                if (ber_hit)
                     hi_ber <= 1'b1;
             end
         end

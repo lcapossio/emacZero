@@ -14,6 +14,8 @@ skips one bit of the lane, as on the GTYE4 model.
                  lanes only, locks held
   hi_ber         a burst of sync header errors raises hi_ber, which clears
                  after a clean window; locks come back
+  hi_ber_edge    BER_COUNT - 1 bad headers in a window leave hi_ber low; the
+                 BER_COUNT-th in the last or second-to-last cycle raises it
   relock         a lane jumps by some bits: that lane relocks, the deskew
                  restarts and the stream resumes intact
 """
@@ -21,6 +23,7 @@ import random
 
 import cocotb
 from cocotb.clock import Clock
+from cocotb.handle import Force, Release
 from cocotb.triggers import FallingEdge, ReadOnly, RisingEdge
 
 from lib.pcs10gbr_model import SYNC_CTRL, SYNC_DATA
@@ -285,6 +288,56 @@ async def hi_ber(dut):
     n0 = len(b.got)
     await b.run(800)
     b.check_stream(n0, 300)
+
+
+@cocotb.test()
+async def hi_ber_edge(dut):
+    """The BER window counts up to its last cycle, and hi_ber rises at
+    exactly BER_COUNT bad headers. The RX's per-cycle bad header count
+    (shb) is forced, so the errors land on chosen cycles of the window."""
+    rng = random.Random(cocotb.RANDOM_SEED + 5)
+    b = Bench(dut, rng, rand_skew(rng), [0, 1, 2, 3])
+    await b.start()
+    await b.wait_aligned(30000)
+    rx = dut.u_rx
+    w = int(dut.BER_CYCLES.value)
+    c = int(dut.BER_COUNT.value)
+    pat = {}
+
+    def drive(bench):
+        # at the falling edge ber_t is the cycle the next rising edge counts
+        rx.shb.value = Force(pat.get(int(rx.ber_t.value), 0))
+    b.hook = drive
+
+    def spread(n, end):
+        """n bad headers in chunks of 24 in the cycles just before end."""
+        out = {}
+        t = end
+        while n:
+            t -= 1
+            out[t] = min(24, n)
+            n -= out[t]
+        return out
+
+    async def window(errs):
+        await b.run((w - int(rx.ber_t.value)) % w)
+        assert int(rx.ber_t.value) == 0
+        pat.update(errs)
+        b.hi_ber_seen = False
+        await b.run(w)                    # counts cycles 0 .. w-1
+        pat.clear()
+        return int(dut.hi_ber.value), b.hi_ber_seen
+
+    assert await window({}) == (0, False)
+    assert await window(spread(c - 1, w)) == (0, False), "hi_ber below count"
+    hb, _ = await window({**spread(c - 1, w - 2), w - 1: 1})
+    assert hb == 1, "error in the window's last cycle was lost"
+    assert (await window({}))[0] == 0, "hi_ber held after a clean window"
+    hb, _ = await window({**spread(c - 1, w - 3), w - 2: 1})
+    assert hb == 1, "count reached in the second-to-last cycle was lost"
+    assert (await window({}))[0] == 0
+    rx.shb.value = Release()
+    b.hook = None
 
 
 @cocotb.test()
