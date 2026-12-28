@@ -262,6 +262,23 @@ the same part (WNS column).
 
 The GT quad uses 4 `GTYE4_CHANNEL`, 1 `GTYE4_COMMON` and 5 `BUFG_GT`.
 
+**GT clock constraints.** The same XCZU7EV synthesis reads
+`kcu116_100g.xdc` unchanged. Vivado derives the GT clocks from the
+GTYE4 primitives, and the build's clock check passes:
+
+- `txoutclk` and `rxoutclk` at 2.56 ns;
+- tx_clk and rx_clk at 5.12 ns;
+- no unclocked registers.
+
+With the old GTREFCLK01 wiring, the XDC renames fail (Constraints 18-851)
+and the check stops the build: both GT clocks missing, and 23,617
+unclocked register pins. Vivado's Timing 38-278 warning, worst-case
+divide 1 because TXRATE is not constant, is expected and harmless.
+TXRATE is held at 3'b001 for the power-up delay, and TXOUT_DIV is 1 at
+this line rate anyway, so the worst case is the real divide. The derived
+clocks have the expected periods. These checks run at synthesis only; GT
+placement and the GT-to-fabric paths wait for the XCKU5P build.
+
 **Whole-fabric timing.** The whole top was also placed and routed on
 XCZU7EV-2 with `gt100g_quad` replaced by a stub: tx_clk and rx_clk come
 from pins at 5.12 ns, and the RX data is TX data re-registered, so no
