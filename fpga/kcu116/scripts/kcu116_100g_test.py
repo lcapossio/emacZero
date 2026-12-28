@@ -258,6 +258,8 @@ def main():
         # checked before the JTAG connection is opened
         if not 60 <= args.len <= 65535:
             p.error("--len must be 60..65535")
+        if args.inject < 0 or args.line_inject < 0:
+            p.error("--inject and --line-inject must not be negative")
         if not 0 < args.seconds <= MAX_SECONDS:
             p.error("--seconds must be up to %d: the 32-bit frame counters "
                     "wrap after about 29 s of 60-byte frames" % MAX_SECONDS)

@@ -6,7 +6,8 @@ Block streams are built here from the clause 82 block formats (/S/ with
 preamble and SFD, data blocks, /T/ with 0..7 bytes, idles) and fed 8 blocks
 per in_valid beat with random gaps. Output beats are checked against the
 segmented interface rules (one start and one end per beat at most, end
-first, never a start inside a frame) and reassembled. Clean frames must come
+first unless one short frame fills the beat, never a start inside a frame,
+no valid beat outside a frame) and reassembled. Clean frames must come
 out once, in order, FCS stripped, without m_err; damaged frames with m_err;
 runts and garbage may be dropped or flagged but never come out clean.
 """

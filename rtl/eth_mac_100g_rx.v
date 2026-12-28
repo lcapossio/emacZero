@@ -13,7 +13,9 @@
 //   m_eop_nb, m_err     bytes (1..8); m_err: bad FCS, a bad block inside the
 //                       frame, or the link went down during it
 //   stat_crc_err        pulse with m_eop when the FCS is wrong
-// At most one start and one end per beat; when both, the end comes first.
+// At most one start and one end per beat; when both, the end comes first,
+// except for a frame of 64 to 68 bytes (with FCS) after an /S/ in the last
+// block of a word: it starts in segment 0 and ends in segment 7 of one beat.
 // Segments outside frames carry garbage. There is no back-pressure.
 //
 // Blocks are mapped in place: a data block is a segment, /T/ with k data
@@ -308,8 +310,9 @@ module eth_mac_100g_rx (
             stat_crc_err <= 1'b0;
             if (en) begin
                 hold_good    <= now_good;
+                // a frame that starts and ends in this beat leaves none open
                 if (o_sop)
-                    oinf <= 1'b1;
+                    oinf <= !(o_eop && o_es >= o_ss);
                 else if (o_eop)
                     oinf <= 1'b0;
                 m_valid      <= o_sop || o_eop || oinf;

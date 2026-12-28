@@ -58,6 +58,7 @@ class Collector:
         segb = [((data >> (64 * j)) & ((1 << 64) - 1)).to_bytes(8, "little")
                 for j in range(8)]
         assert 1 <= nb <= 8
+        assert sop or eop or self.inframe, "valid beat outside a frame"
         used_sop = False
         if eop:
             if self.inframe:

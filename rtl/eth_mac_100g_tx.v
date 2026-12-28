@@ -36,7 +36,7 @@
 // =============================================================================
 
 module eth_mac_100g_tx #(
-    parameter DIC_MAX = 7
+    parameter DIC_MAX = 7       // deficit idle count limit, 0..7
 ) (
     input  wire          clk,
     input  wire          rst_n,

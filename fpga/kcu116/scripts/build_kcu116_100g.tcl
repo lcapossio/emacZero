@@ -121,11 +121,22 @@ if {[llength $chs] != 4} {
     puts "ERROR: [llength $chs] GTYE4_CHANNELs, expected 4"
     set ok 0
 }
+# Site names give the quad: GTYE4_CHANNEL_X<x>Y<4q..4q+3> belongs to
+# GTYE4_COMMON_X<x>Y<q>. A name that does not parse fails the check.
+if {![regexp {^GTYE4_COMMON_X(\d+)Y(\d+)$} $cm_site -> cm_x cm_y]} {
+    puts "ERROR: COMMON site '$cm_site' does not parse: quad not checked"
+    set ok 0
+    set cm_x -1
+    set cm_y -1
+}
 foreach ch $chs {
-    set q [get_sites -of [get_tiles -of [get_sites [get_property LOC $ch]]] -filter {SITE_TYPE == GTYE4_COMMON}]
-    puts "GT: $ch on [get_property LOC $ch]"
-    if {$q ne "" && $q ne $cm_site} {
-        puts "ERROR: $ch is not in the quad of the COMMON ($cm_site)"
+    set loc [get_property LOC $ch]
+    puts "GT: $ch on $loc"
+    if {![regexp {^GTYE4_CHANNEL_X(\d+)Y(\d+)$} $loc -> ch_x ch_y]} {
+        puts "ERROR: channel site '$loc' does not parse: quad not checked"
+        set ok 0
+    } elseif {$ch_x != $cm_x || $ch_y / 4 != $cm_y} {
+        puts "ERROR: $ch on $loc is not in the quad of the COMMON ($cm_site)"
         set ok 0
     }
 }
