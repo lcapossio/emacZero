@@ -291,7 +291,8 @@ logic is trimmed.
 
 The 50 MHz control clock, the reference clock meter and TCK meet with
 large margins. That run used 25,986 LUTs and 23,356 FFs after
-implementation.
+implementation. It predates the generator's word-0 inject change, a
+one-bit select.
 XCKU5P has 216,960 LUTs and 433,920 FFs: the MAC and PCS take 11.4% of
 the LUTs and 4.2% of the FFs, and the whole design 12.6% and 5.2%.
 

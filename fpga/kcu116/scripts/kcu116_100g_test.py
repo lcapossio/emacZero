@@ -172,11 +172,6 @@ def cmd_status(b, args):
 
 
 def cmd_run(b, args):
-    if not 60 <= args.len <= 65535:
-        raise SystemExit("--len must be 60..65535")
-    if not 0 < args.seconds <= MAX_SECONDS:
-        raise SystemExit("--seconds must be up to %d: the 32-bit frame counters "
-                         "wrap after about 29 s of 60-byte frames" % MAX_SECONDS)
     b.set_bit(B_GEN, False)
     b.set_field(0, 3, LOOPBACK[args.loopback])
     b.set_bit(B_LPM, args.lpm)
@@ -259,6 +254,13 @@ def main():
     r.add_argument("--inject", type=int, default=0)
     r.add_argument("--line-inject", type=int, default=0)
     args = p.parse_args()
+    if args.cmd == "run":
+        # checked before the JTAG connection is opened
+        if not 60 <= args.len <= 65535:
+            p.error("--len must be 60..65535")
+        if not 0 < args.seconds <= MAX_SECONDS:
+            p.error("--seconds must be up to %d: the 32-bit frame counters "
+                    "wrap after about 29 s of 60-byte frames" % MAX_SECONDS)
     b = Board(args)
     try:
         return {"status": cmd_status, "run": cmd_run}[args.cmd](b, args)
