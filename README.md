@@ -64,6 +64,18 @@ On RX, the MAC consumes XGMII words when the PCS asserts `xgmii_rx_valid`.
 
 [![One ZCU106 10GBASE-R lane with the 10G MAC, PCS and GTH transceiver](docs/eth_mac_sys_10g_architecture.svg)](docs/eth_mac_sys_10g_architecture.svg)
 
+### 100 Gb/s MAC and 100GBASE-R PCS (simulated only)
+
+`eth_mac_100g_tx` and `eth_mac_100g_rx` take 512-bit segmented frames (8
+segments of 8 bytes), so every frame length runs at line rate. They have the
+64b/66b encoder and decoder built in. `pcs100g_tx` and `pcs100g_rx` are a
+clause 82 PCS (20 PCS lanes, alignment markers, BIP3, deskew) over four
+CAUI-4 lanes, carried by GTYE4 transceivers in async gearbox mode. Everything
+runs at 195.3125 MHz with no block RAM. The MAC has no AXI4-Lite port, PAUSE
+or RS-FEC. The KCU116 loopback design has not been built yet. See the
+[KCU116 100GBASE-R design](fpga/kcu116/README_100G.md) (file list:
+[rtl/pcs100g.f](rtl/pcs100g.f)).
+
 ## Usage
 
 ### 10/100/1000 Mb/s integration
@@ -165,6 +177,11 @@ The drivers below target `eth_mac_sys`.
 - **ZCU106 at 10 Gb/s**: a 5 s direct SFP0-to-SFP1 fibre test on the derived-clock
   build reached 99.99% of wire rate in both directions simultaneously.
   See the [derived-clock build results](fpga/zcu106/README.md#vivado-clock-and-cdc-review).
+
+- **KCU116 at 100 Gb/s**: a CAUI-4 loopback design over the four SFP28
+  cages. It is simulated, including the GTY transceivers, but has not been
+  built or run.
+  See [fpga/kcu116/README_100G.md](fpga/kcu116/README_100G.md).
 
 2.5 Gb/s Ethernet has no validated board build in this repository.
 

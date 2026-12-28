@@ -18,8 +18,8 @@ to its own RX), unless --loopback pma / pcs loops the GTs internally.
 status  prints the GT / PCS state, the clock meters and the counters.
 run     sets the loopback (none / pcs / pma), restarts the RX path, waits for
         the PCS to align, clears the counters, runs the generator for
-        --seconds with --len byte frames (no FCS; --sweep steps 60..len),
-        stops it and lets the link drain. PASS when the PCS stayed aligned
+        --seconds (up to 25) with --len byte frames (no FCS; --sweep steps
+        60..len), stops it and lets the link drain. PASS when the PCS stayed aligned
         (no alignment loss, no high BER, no BIP or deskew error), every
         frame sent came back good and in sequence (no gap, no interface
         error), the FCS errors are exactly the --line-inject errors, the bad
@@ -75,6 +75,7 @@ B_INJ, B_LINE_INJ, B_CLEAR, B_LASER_OFF = 8, 9, 10, 11
 F_LEN = 32
 WINDOW_S = (1 << 22) / 50e6      # frequency meter window
 RATE_MIN = 0.98
+MAX_SECONDS = 25
 AM_OVERHEAD = 1.0 / 16384        # one marker block per 16384 per lane
 
 
@@ -173,6 +174,9 @@ def cmd_status(b, args):
 def cmd_run(b, args):
     if not 60 <= args.len <= 65535:
         raise SystemExit("--len must be 60..65535")
+    if not 0 < args.seconds <= MAX_SECONDS:
+        raise SystemExit("--seconds must be up to %d: the 32-bit frame counters "
+                         "wrap after about 29 s of 60-byte frames" % MAX_SECONDS)
     b.set_bit(B_GEN, False)
     b.set_field(0, 3, LOOPBACK[args.loopback])
     b.set_bit(B_LPM, args.lpm)
@@ -214,8 +218,9 @@ def cmd_run(b, args):
         fail("the PCS lost alignment or saw a high BER")
     if f["bip"] or f["deskew"]:
         fail("BIP or deskew errors")
-    if f["good"] + f["bad"] != sent:
-        fail("%d frames sent, %d received" % (sent, f["good"] + f["bad"]))
+    rcvd = (f["good"] + f["bad"]) & 0xFFFFFFFF
+    if rcvd != sent:
+        fail("%d frames sent, %d received" % (sent, rcvd))
     if f["bad"] != n_bad:
         fail("%d bad frames, expected %d" % (f["bad"], n_bad))
     if f["errs"] != args.line_inject or f["fcs_err"] != args.line_inject:

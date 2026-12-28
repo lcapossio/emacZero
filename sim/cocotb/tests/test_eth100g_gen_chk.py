@@ -162,6 +162,31 @@ async def inject_error(dut):
 
 
 @cocotb.test()
+async def inject_word0(dut):
+    """Source error in a frame's word 0: the first frame after enable starts
+    in segment 0 with no frame open, so the flip lands on word 0 (the
+    marker), twice: from reset and after a restart. Each must be one bad
+    frame, not a sequence gap."""
+    await setup(dut)
+    for _ in range(2):
+        await FallingEdge(dut.clk)
+        dut.inject.value = 1
+        await cycles(dut, 4)
+        await FallingEdge(dut.clk)
+        dut.inject.value = 0
+        dut.len_max.value = 200
+        dut.en.value = 1
+        await cycles(dut, 100)
+        await FallingEdge(dut.clk)
+        dut.en.value = 0
+        await cycles(dut, 300)
+    c = counts(dut)
+    assert c["bad"] == 2 and c["errs"] == 0, c
+    assert c["good"] + 2 == c["frames"], c
+    assert c["gaps"] == 0 and c["proto"] == 0, c
+
+
+@cocotb.test()
 async def line_error(dut):
     """Line error after the TX MAC: the receiving MAC flags the FCS."""
     await setup(dut)

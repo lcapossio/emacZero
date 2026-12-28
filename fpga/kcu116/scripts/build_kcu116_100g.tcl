@@ -57,6 +57,39 @@ synth_design -top $top -part $part -flatten_hierarchy rebuilt
 write_checkpoint -force $outdir/post_synth.dcp
 report_utilization -file $outdir/utilization_synth.rpt
 
+# Clock check. The XDC names the clocks Vivado derives on lane 0's TXOUTCLK
+# and RXOUTCLK (390.625 MHz); tx_clk and rx_clk are their BUFG_GT /2. If the
+# renaming fails (critical warnings Constraints 18-851, Vivado 12-4739),
+# the fabric would be unclocked and the timing check below would pass on
+# unconstrained logic, so stop.
+proc check_clocks {} {
+    set ok 1
+    foreach n {txoutclk rxoutclk} {
+        set c [get_clocks -quiet $n]
+        if {[llength $c] != 1} {
+            puts "ERROR: clock $n is not defined (the XDC rename found no derived GT clock)"
+            set ok 0
+        } elseif {abs([get_property PERIOD $c] - 2.56) > 0.01} {
+            puts "ERROR: clock $n has period [get_property PERIOD $c] ns, expected 2.56"
+            set ok 0
+        }
+    }
+    foreach pin {u_quad/u_txusrclk2/O u_quad/u_rxusrclk2/O} {
+        set c [get_clocks -quiet -of_objects [get_pins $pin]]
+        if {[llength $c] != 1 || abs([get_property PERIOD $c] - 5.12) > 0.01} {
+            puts "ERROR: $pin carries clocks {$c}, expected one clock of 5.12 ns"
+            set ok 0
+        }
+    }
+    set r [check_timing -quiet -override_defaults no_clock -return_string]
+    if {[regexp {There (?:is|are) (\d+) register/latch pins? with no clock} $r -> n] && $n > 0} {
+        puts "ERROR: $n register/latch pins with no clock"
+        set ok 0
+    }
+    return $ok
+}
+if {![check_clocks]} { exit 1 }
+
 puts "============================================================"
 puts "  Running implementation"
 puts "============================================================"
@@ -73,7 +106,7 @@ write_checkpoint -force $outdir/post_route.dcp
 
 # Placement check: the four channels and the COMMON in one quad, and the
 # reference clock buffer on that quad's MGTREFCLK1 buffer (IBUFDS1), the one
-# the M7/M6 pins and QPLL0's GTREFCLK01 input belong to.
+# the M7/M6 pins and QPLL0's GTREFCLK10 input belong to.
 set cm [get_cells -hierarchical -filter {REF_NAME == GTYE4_COMMON}]
 set ib [get_cells -hierarchical -filter {REF_NAME == IBUFDS_GTE4}]
 set cm_site [get_property LOC $cm]

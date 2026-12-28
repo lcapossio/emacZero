@@ -19,8 +19,14 @@
 //
 // Length: len_max (60..65535) for every frame, or, with sweep, 60, 61, ...
 // len_max and around again. len_max and sweep are sampled one frame ahead
-// (the first frame after reset is 60 bytes). inject flips bit 0 of the next segment 0 that carries frame data
-// (one bit error per rising edge; the receiver's FCS check catches it).
+// (the first frame after reset is 60 bytes).
+//
+// inject: one bit error per rising edge, in the next beat whose segment 0
+// carries frame data. A continuing frame's word gets bit 0 flipped (byte 0,
+// valid even in a short last word); a frame's word 0 gets bit 48 (the
+// 16'hC0DE marker, which the checker compares; bit 0 would hit seq, which it
+// takes as data). The FCS covers the error, so the receiving MAC passes the
+// frame and only the checker's compare finds it.
 // Verilog 2001
 // =============================================================================
 
@@ -121,8 +127,11 @@ module eth100g_test_gen (
                 s_eop_nb  <= a_end ? {1'b0, rem[2:0]} + {rem[2:0] == 3'd0, 3'd0}
                                    : {1'b0, nlen[2:0]} + {nlen[2:0] == 3'd0, 3'd0};
                 if (inj_p && (in_f || (b_go && na == 4'd0))) begin
-                    s_data[0] <= ~d[0];
-                    inj_p     <= 1'b0;
+                    if (in_f)
+                        s_data[0]  <= ~d[0];
+                    else
+                        s_data[48] <= ~d[48];
+                    inj_p <= 1'b0;
                 end
                 if (b_go) begin
                     in_f   <= !b_end;

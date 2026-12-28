@@ -21,7 +21,7 @@
 // =============================================================================
 
 module gt100g_quad #(
-    parameter [2:0] QPLL0_REFCLK_SEL = 3'b010,   // GTREFCLK01
+    parameter [2:0] QPLL0_REFCLK_SEL = 3'b010,   // GTREFCLK10 (MGTREFCLK1)
     parameter       CLK_LANE         = 0,    // lane whose out clocks are used
     parameter       HOLD_CYCLES      = 50,
     parameter       TIMEOUT_CYCLES   = 1000000
@@ -29,7 +29,7 @@ module gt100g_quad #(
     input  wire         drpclk,             // free-running
     input  wire         rst,                // drpclk domain, active high
     input  wire         gtrefclk00,
-    input  wire         gtrefclk01,
+    input  wire         gtrefclk10,
 
     input  wire [3:0]   gtyrxp,
     input  wire [3:0]   gtyrxn,
@@ -64,7 +64,7 @@ module gt100g_quad #(
     gtye4_common_100g #(.QPLL0_REFCLK_SEL(QPLL0_REFCLK_SEL)) u_common (
         .drpclk         (drpclk),
         .gtrefclk00     (gtrefclk00),
-        .gtrefclk01     (gtrefclk01),
+        .gtrefclk10     (gtrefclk10),
         .qpll0reset     (qpll0reset),
         .qpll0lock      (qpll0lock),
         .qpll0outclk    (qpll0clk),

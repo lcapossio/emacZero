@@ -30,7 +30,12 @@ UltraScale+ device data installed here, so `build_kcu116_100g.tcl` has
 not run. Install the device data with Help > Add Design Tools or Devices,
 then build.
 
-- `build_kcu116_100g.tcl` stops if timing is not met.
+- `build_kcu116_100g.tcl` stops after synthesis unless the GT clocks are
+  in place: `txoutclk` and `rxoutclk` (the clocks Vivado derives on lane
+  0's TXOUTCLK / RXOUTCLK, 2.56 ns), one 5.12 ns clock on each of tx_clk
+  and rx_clk, and no unclocked register. Otherwise the timing check could
+  pass on unconstrained logic.
+- It stops if timing is not met.
 - It also stops if the four channels, the QPLL0 COMMON and the reference
   clock buffer are not all in one quad (bank 226), with the buffer on
   MGTREFCLK1.
@@ -72,6 +77,10 @@ and leaves gaps in `out_valid`; the RX MAC has no back-pressure.
 - **Clocking.** QPLL0 runs at 12.890625 GHz, from the 156.25 MHz Si570 SFP
   reference clock on MGTREFCLK1 of quad 226. The fractional-N feedback is
   82.5.
+  - The COMMON's reference clock pins are named GTREFCLK<refclk><PLL>, so
+    QPLL0 takes MGTREFCLK1 on GTREFCLK10 (QPLL0REFCLKSEL 3'b010).
+    GTREFCLK01 belongs to QPLL1. With the clock there, the GTYE4 model
+    reports QPLL0REFCLKLOST and never locks.
   - Line rate: 25.78125 Gb/s.
   - TXOUTCLK and RXOUTCLK: 390.625 MHz (PROGDIV 16.5).
   - User clocks: BUFG_GT /1 (USRCLK) and /2 (USRCLK2).
@@ -198,10 +207,12 @@ for the reference and 16.4 M (195.3125 MHz) for the user clocks per
     bytes.
   - `eth100g_gen_chk`, `eth100g_gen_chk_pcs`: the board's generator and
     checker around both loops.
-    - Every length from 60 to 9000 runs at line rate: 1.00 to 1.09 of the
-      ideal. The checker counts frames whole, so short windows overshoot.
-    - Also covered: the length sweep, payload and line bit errors (exactly
-      the injected number of bad frames and FCS errors), and a link drop.
+    - 19 lengths from 60 to 9000 bytes, including the segment-boundary
+      cases, all run at line rate: 1.00 to 1.09 of the ideal. The checker
+      counts frames whole, so short windows overshoot.
+    - Also covered: the length sweep, payload and line bit errors, a payload
+      error in a frame's first word, and a link drop. Each injected error
+      gives exactly one bad frame, with an FCS error for line errors only.
 - **GTYE4 simulation.** Vivado xsim with the secure-IP GTYE4 model:
   `gt100g_quad` (the four channels, QPLL0, user clocks and reset
   sequencer) in a serial loopback, with the PCS on top. It reached QPLL0
@@ -209,6 +220,20 @@ for the reference and 16.4 M (195.3125 MHz) for the user clocks per
   was aligned at 44 us of simulated time and received 8665 good words with
   no bad words and no BIP errors. The same bench on the Transceiver
   Wizard's own core was the reference for the attribute set.
+- **Top-level simulation.** The same xsim setup around the whole
+  `kcu116_100g_top`, with the four lanes looped back (skewed, two
+  swapped), the EIO control vector forced as `kcu116_100g_test.py run`
+  drives it, and the script's PASS conditions checked on the EIO probe
+  vector. `AM_FRAMES` was shortened to 16 for the run.
+  - QPLL0 locked at 4.4 us, the resets finished at 12.7 us and the PCS
+    was aligned at 52.8 us.
+  - 30 us of 60-byte frames: 4328 sent, 4328 received, 0.97 of line rate
+    (marker overhead at `AM_FRAMES` = 16 is 3%).
+  - One payload and one line error gave 2 bad frames, 1 MAC error and 1
+    FCS error, with no gaps and no BIP, deskew or alignment errors.
+  - The clear control zeroed the counters.
+  - This run found the reference clock pin bug described under
+    Transceivers.
 - **Lint and elaboration.**
   - Verilator `-Wall` lint of the PCS, MACs, generator, checker, injector
     and `gt100g_quad` (with port stubs of the UNISIM primitives).
@@ -236,6 +261,20 @@ the same part (WNS column).
 | **Whole top** | **27,379** | **22,446** | 0 BRAM, 0 DSP | |
 
 The GT quad uses 4 `GTYE4_CHANNEL`, 1 `GTYE4_COMMON` and 5 `BUFG_GT`.
+
+**Whole-fabric timing.** The whole top was also placed and routed on
+XCZU7EV-2 with `gt100g_quad` replaced by a stub: tx_clk and rx_clk come
+from pins at 5.12 ns, and the RX data is TX data re-registered, so no
+logic is trimmed.
+
+| Clock | WNS (ns) | WHS (ns) |
+|-------|----------|----------|
+| tx_clk | +0.381 | +0.011 |
+| rx_clk | +0.608 | +0.012 |
+
+The 50 MHz control clock, the reference clock meter and TCK meet with
+large margins. That run used 25,986 LUTs and 23,356 FFs after
+implementation.
 XCKU5P has 216,960 LUTs and 433,920 FFs: the MAC and PCS take 11.4% of
 the LUTs and 4.2% of the FFs, and the whole design 12.6% and 5.2%.
 

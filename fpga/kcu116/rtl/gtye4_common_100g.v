@@ -7,9 +7,12 @@
 //
 // Attributes: the ones that differ from the UNISIM default, from the same
 // scratch Transceiver Wizard configuration as gtye4_channel_100g.v. Every
-// input is tied explicitly. QPLL0REFCLKSEL 3'b001 = GTREFCLK00 (this
-// quad's MGTREFCLK0), 3'b010 = GTREFCLK01 (MGTREFCLK1); the KCU116 Si570
-// SFP clock is on MGTREFCLK1 of quad 226.
+// input is tied explicitly. The COMMON's reference clock pins are named
+// GTREFCLK<refclk><PLL>: QPLL0 takes this quad's MGTREFCLK0 on GTREFCLK00
+// (QPLL0REFCLKSEL 3'b001) and MGTREFCLK1 on GTREFCLK10 (3'b010);
+// GTREFCLK01 / GTREFCLK11 feed QPLL1 (unused, tied off). The KCU116 Si570
+// SFP clock is on MGTREFCLK1 of quad 226. Checked in xsim: with 3'b010 and
+// the clock on GTREFCLK01, QPLL0 reports QPLL0REFCLKLOST and never locks.
 // Verilog 2001
 // =============================================================================
 
@@ -19,7 +22,7 @@ module gtye4_common_100g #(
 
     input  wire         drpclk,
     input  wire         gtrefclk00,
-    input  wire         gtrefclk01,
+    input  wire         gtrefclk10,
     input  wire         qpll0reset,
     output wire         qpll0lock,
     output wire         qpll0outclk,
@@ -117,8 +120,8 @@ module gtye4_common_100g #(
         .GTNORTHREFCLK10        (1'h0),
         .GTNORTHREFCLK11        (1'h0),
         .GTREFCLK00             (gtrefclk00),
-        .GTREFCLK01             (gtrefclk01),
-        .GTREFCLK10             (1'h0),
+        .GTREFCLK01             (1'h0),
+        .GTREFCLK10             (gtrefclk10),
         .GTREFCLK11             (1'h0),
         .GTSOUTHREFCLK00        (1'h0),
         .GTSOUTHREFCLK01        (1'h0),

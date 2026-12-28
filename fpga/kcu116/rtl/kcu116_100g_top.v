@@ -20,7 +20,7 @@
 //   clk_50   SYSCLK_300 / 6, free-running: GT DRP / reset clock, EIO
 //            control synchronizers, LEDs
 //   refclk   USER_MGT_SI570 156.25 MHz (its power-up frequency), Quad 226
-//            MGTREFCLK1 -> QPLL0 of the same quad (GTREFCLK01);
+//            MGTREFCLK1 -> QPLL0 of the same quad (GTREFCLK10);
 //            QPLL0 12.890625 GHz (fractional-N x82.5)
 //   tx_clk   195.3125 MHz, BUFG_GT /2 of lane 0's TXOUTCLK (TXUSRCLK2 of all
 //            four lanes): generator, TX MAC, TX PCS
@@ -163,13 +163,13 @@ module kcu116_100g_top #(
     reg  [3:0]   txpol, rxpol;
 
     gt100g_quad #(
-        .QPLL0_REFCLK_SEL (3'b010),      // GTREFCLK01 = MGTREFCLK1
+        .QPLL0_REFCLK_SEL (3'b010),      // GTREFCLK10 = MGTREFCLK1
         .CLK_LANE         (0)
     ) u_quad (
         .drpclk      (clk_50),
         .rst         (rst_50 || s50_gtr[1]),
         .gtrefclk00  (1'b0),
-        .gtrefclk01  (refclk),
+        .gtrefclk10  (refclk),
         .gtyrxp      (SFP_RX_P),
         .gtyrxn      (SFP_RX_N),
         .gtytxp      (SFP_TX_P),
