@@ -13,7 +13,8 @@ the AMD KCU116 (XCKU5P-FFVB676-2-E) as one CAUI-4 port: four GTY lanes at
   It adds and checks the FCS (`rtl/eth100g_crc.v`), and it keeps the average
   inter-packet gap at 12 bytes with a deficit idle count.
 - `GTYE4_COMMON` and `GTYE4_CHANNEL` primitives, instantiated directly
-  (`rtl/gtye4_*_100g.v`) in the 64B/66B asynchronous gearbox mode.
+  (`fpga/kcu116/rtl/gtye4_*_100g.v`) in the 64B/66B asynchronous gearbox
+  mode.
 
 Everything runs on one 195.3125 MHz clock per direction (TXUSRCLK2 and
 RXUSRCLK2 of lane 0), 8 blocks per cycle.
@@ -110,8 +111,7 @@ and leaves gaps in `out_valid`; the RX MAC has no back-pressure.
 - **Lasers.** The design drives the four TX_DISABLE_B pins (AB14, AA14,
   AA15, Y15) high, unless the laser-off control bit is set. The SFP TX
   enable jumpers must be in their default position, which leaves the pins
-  in control. On the 25G build these are J16 and J17 for SFP0 and SFP1;
-  check UG1239 for SFP2 and SFP3.
+  in control. Check UG1239 for the jumper of each cage.
 - **JTAG.** Use the USB-JTAG port. The fcapz EIO is on USER3 (CHAIN 3), 512
   bits in and 64 bits out.
 
@@ -146,8 +146,8 @@ It passes when all of these hold:
 - with no injection, the frame rate is at least 98% of the 100 Gb/s line
   rate for that length.
 
-The EIO bit maps are at the end of `rtl/kcu116_100g_top.v`. The status
-word reads 0x100E0001. The frequency meters read about 13.1 M (156.25 MHz)
+The EIO bit maps are at the end of `fpga/kcu116/rtl/kcu116_100g_top.v`.
+The status word reads 0x100E0001. The frequency meters read about 13.1 M (156.25 MHz)
 for the reference and 16.4 M (195.3125 MHz) for the user clocks per
 83.9 ms window.
 
@@ -182,9 +182,10 @@ for the reference and 16.4 M (195.3125 MHz) for the user clocks per
 - **Control blocks.** The RX MAC treats any control block other than idle,
   /S/ and /T/ as an error inside a frame and as idle outside one.
   Ordered sets (link fault signalling) are neither sent nor reported.
-- **Runts.** The RX MAC drops runts that cannot meet the one start, one end
-  per beat rule (shorter than 64 bytes including the FCS). It has no
-  back-pressure.
+- **Runts.** Frames shorter than 64 bytes including the FCS never come out
+  clean. The RX MAC drops the ones that cannot meet the one start, one end
+  per beat rule and flags the rest with m_err, even when their FCS is good.
+  It has no back-pressure.
 - **Not built:** PAUSE, statistics registers and an AXI-Lite CSR port.
 
 ## Verification
@@ -201,7 +202,8 @@ for the reference and 16.4 M (195.3125 MHz) for the user clocks per
       frames; random gaps, idle beats and back-pressure.
     - Saturated input, the IPG average and the deficit idle count, and
       back-to-back minimum frames.
-    - Injected FCS and block errors, and a link drop.
+    - Injected FCS and block errors, runts (also with a good FCS), and a
+      link drop.
   - `eth100g_mac_loop`: TX MAC to RX MAC.
   - `eth100g_sys_loop`: TX MAC, PCS TX, a serial lane model, PCS RX, RX
     MAC. Line rate measured 0.985 to 1.009 of the ideal at 60 to 1500
@@ -314,4 +316,4 @@ the LUTs and 4.2% of the FFs, and the whole design 12.6% and 5.2%.
 | `scripts/kcu116_100g_test.py` | Host test over the fcapz EIO |
 
 The MAC and PCS RTL is in `rtl/` (list: `rtl/pcs100g.f`).
-`fpga/zcu106/rtl/gt10g_reset.v` is shared with the 10G and 25G designs.
+`fpga/zcu106/rtl/gt10g_reset.v` is shared with the ZCU106 10G design.

@@ -180,9 +180,10 @@ def cmd_run(b, args):
     b.pulse(B_RXRST)
     time.sleep(0.2)
     f = wait_aligned(b)
-    if not f["aligned"]:
+    if not f["aligned"] or f["hi_ber"]:
         show(f)
-        print("FAIL: the PCS did not align")
+        print("FAIL: the PCS did not align" if not f["aligned"] else
+              "FAIL: the PCS is aligned but reports a high BER")
         return 1
     time.sleep(0.1)
     b.pulse(B_CLEAR)

@@ -4,8 +4,7 @@
 # =============================================================================
 # kcu116_100g.xdc - 100GBASE-R CAUI-4 (kcu116_100g_top) on the four SFP28
 # cages of the AMD KCU116 (XCKU5P-FFVB676-2-E), one lane per cage. Pins from
-# the KCU116 board user guide (UG1239 v1.3, tables 3-6, 3-10 and 3-20); the
-# same pins as the 25G build's kcu116_25g.xdc for cages 0 and 1.
+# the KCU116 board user guide (UG1239 v1.3, tables 3-6, 3-10 and 3-20).
 # =============================================================================
 
 # ---- 300 MHz system clock (SI5335A CLK0A, LVDS, HP bank 66 at 1.2 V) ----

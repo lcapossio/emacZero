@@ -11,7 +11,8 @@
 //   m_sop, m_sop_seg    a frame starts at segment m_sop_seg
 //   m_eop, m_eop_seg,   a frame ends in segment m_eop_seg with m_eop_nb
 //   m_eop_nb, m_err     bytes (1..8); m_err: bad FCS, a bad block inside the
-//                       frame, or the link went down during it
+//                       frame, a runt (under 64 bytes with the FCS), or the
+//                       link went down during it
 //   stat_crc_err        pulse with m_eop when the FCS is wrong
 // At most one start and one end per beat; when both, the end comes first,
 // except for a frame of 64 to 68 bytes (with FCS) after an /S/ in the last
@@ -29,11 +30,13 @@
 // marks the frame bad; /S/ inside a frame ends it (bad) and starts a new one.
 // Runts that cannot meet the one-start/one-end rule are dropped: a frame
 // ended in the beat it started (or after an /S/ in the last slot of the
-// previous beat), and one ending in slot 0 that started in the previous
-// beat. A frame is at least 8 blocks between /S/ and /T/, so these never
-// drop a frame of 64 bytes or more. When the link is down (!aligned or
-// hi_ber) the MAC clocks itself with idle beats: a frame in progress ends
-// with m_err and the pipeline drains.
+// previous beat), and one that started in the previous beat whose FCS-less
+// end falls back into that beat (/T/ in slot 0 with 4 or fewer bytes).
+// A frame is at least 8 blocks between /S/ and /T/, so these never drop a
+// frame of 64 bytes or more. Any other frame under 64 bytes (with the FCS)
+// comes out with m_err, even with a good FCS. When the link is down
+// (!aligned or hi_ber) the MAC clocks itself with idle beats: a frame in
+// progress ends with m_err and the pipeline drains.
 //
 // Pipeline (advances when in_valid or the link is down): decode to B, CRC
 // (eth100g_crc, 4 cycles) from B, 5-beat delay (patch at the first stage),
@@ -109,6 +112,8 @@ module eth_mac_100g_rx (
     reg          inf;                    // in a frame at the beat start
     reg          pend;                   // it started in slot 7, no data yet
     reg          ferr;                   // it is bad so far
+    reg          first;                  // it started in the beat before
+    reg  [2:0]   sl;                     // the slot of its /S/
 
     reg  [7:0]   ev;
     reg          has_e;                  // a /T/ or /S/ (or the abort)
@@ -184,7 +189,9 @@ module eth_mac_100g_rx (
         end
         // end of the frame in progress (not a dropped runt)
         n_eop = inf && has_e && !pend && !early;
-        n_err = err_old || eS;
+        // runt: fewer than 8 blocks between its /S/ (previous beat, slot
+        // sl) and this end, so under 64 bytes with the FCS
+        n_err = err_old || eS || (first && e <= sl);
         n_es  = e - 3'd1;
         n_nb  = 4'd8;
         if (eT && ek > 3'd4) begin
@@ -221,6 +228,8 @@ module eth_mac_100g_rx (
             inf   <= 1'b0;
             pend  <= 1'b0;
             ferr  <= 1'b0;
+            first <= 1'b0;
+            sl    <= 3'd0;
             b_sop <= 1'b0; b_eop <= 1'b0; b_err <= 1'b0;
             b_ss  <= 3'd0; b_es  <= 3'd0; b_nb  <= 4'd8;
             c_sop <= 1'b0; c_eop <= 1'b0;
@@ -228,6 +237,9 @@ module eth_mac_100g_rx (
             for (q = 0; q < 5; q = q + 1)
                 df[q] <= {FW{1'b0}};
         end else if (en) begin
+            first <= start;
+            if (start)
+                sl <= ls;
             if (start) begin
                 inf  <= 1'b1;
                 pend <= (ls == 3'd7);

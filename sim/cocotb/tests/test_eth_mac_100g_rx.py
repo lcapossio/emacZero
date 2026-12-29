@@ -138,10 +138,16 @@ async def rx_errors(dut):
     blocks = []
     for _ in range(300):
         r = rng.random()
-        if r < 0.1:
+        if r < 0.05:
             # runt: S, 0..6 data blocks, T
             blocks += [S_BLK] + [(HD, rng.getrandbits(64))] * rng.randrange(0, 7)
             blocks.append((HC, TT[rng.randrange(8)] | (0 << 8)))
+        elif r < 0.1:
+            # runt with a good FCS (5..63 bytes on the wire): dropped or
+            # m_err, never clean
+            q = bytes(rng.getrandbits(8) for _ in range(rng.randrange(1, 60)))
+            blocks += frame_blocks(q + fcs(q))
+            blocks += [IDLE] * rng.choice([0, 1])
         elif r < 0.15:
             # garbage outside frames: stray data, /T/, bad headers
             for _ in range(rng.randrange(1, 4)):
