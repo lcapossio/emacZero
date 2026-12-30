@@ -8,9 +8,10 @@
 // there, with a non-default OUR_MAC and a slow AXI-Lite slave:
 //   T1: three writes, in order: MAC_LO = OUR_MAC[31:0], MAC_HI =
 //       OUR_MAC[47:32], CTRL = 0x3 (tx_en, rx_en, promisc off)
-//   T2: link down -> S_PRINT_DONE afterwards, no TX
+//   T2: link down -> S_PRINT_DONE afterwards, no TX, and TX handed over
+//       (arp_tx_active low), so ARP/ICMP/UDP work once a cable is plugged in
 //   T3: link up -> the gratuitous ARP goes out with OUR_MAC as Ethernet source
-//       and sender hardware address
+//       and sender hardware address, while TX is still held (arp_tx_active)
 //   T4: running the step again (en_step back to 0) repeats the same writes
 // Verilog 2001
 // =============================================================================
@@ -161,6 +162,7 @@ module tb_test_sequencer_mac;
         repeat (2) @(negedge clk);
 
         // T1/T2: link down
+        check("T2 TX held after reset", arp_tx_active == 1'b1);
         n_wr = 0; n_tx = 0;
         run_en_mac(1'b0);
         check("T1 three CSR writes", n_wr == 3);
@@ -171,6 +173,13 @@ module tb_test_sequencer_mac;
         repeat (20) @(negedge clk);
         check("T2 link down: no TX", n_tx == 0);
         check("T2 no further writes", n_wr == 3);
+        check("T2 link down: TX handed over", arp_tx_active == 1'b0);
+
+        // Back to the state after reset (TX held) for the link-up case
+        rst_n = 1'b0;
+        repeat (2) @(negedge clk);
+        rst_n = 1'b1;
+        repeat (2) @(negedge clk);
 
         // T3/T4: link up, step runs again from en_step 0
         n_wr = 0; n_tx = 0;
@@ -180,6 +189,7 @@ module tb_test_sequencer_mac;
         check("T3 link up: S_SEND_ARP", u_dut.state == S_SEND_ARP);
         repeat (200) @(negedge clk);
         check("T3 ARP is 42 bytes", n_tx == 42);
+        check("T3 TX still held during the ARP", arp_tx_active == 1'b1);
         ok = 1'b1;
         for (i = 0; i < 6; i = i + 1) begin
             if (txb[6 + i]  != MAC[47 - 8*i -: 8]) ok = 1'b0;

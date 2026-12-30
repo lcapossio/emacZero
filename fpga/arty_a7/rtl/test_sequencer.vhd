@@ -690,6 +690,10 @@ begin
                             arp_idx <= (others => '0');
                             state   <= S_SEND_ARP;
                         else
+                            -- No link, so no gratuitous ARP: hand TX over
+                            -- anyway, or ARP, ping and UDP stay blocked until
+                            -- reset once a cable is plugged in.
+                            arp_tx_active <= '0';
                             state <= S_PRINT_DONE;
                         end if;
                     end if;
