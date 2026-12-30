@@ -691,6 +691,10 @@ module test_sequencer_x0 #(
                             arp_idx <= 8'd0;
                             state   <= S_SEND_ARP;
                         end else begin
+                            // No link, so no gratuitous ARP: hand TX over
+                            // anyway, or ARP, ping and UDP stay blocked until
+                            // reset once a cable is plugged in.
+                            arp_tx_active <= 1'b0;
                             state <= S_PRINT_DONE;
                         end
                     end

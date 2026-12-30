@@ -196,6 +196,13 @@ This project does not yet maintain long-lived release branches.
 
 ### Fixed
 
+- The Arty `test_sequencer` (Verilog and VHDL) kept the transmitter when the
+  PHY had no link at start-up: after its 3 s link check timed out it skipped
+  the gratuitous ARP, and with it the step that hands TX to the other
+  sources, so ARP, ping and UDP replies stayed blocked until reset even once
+  a cable was plugged in. It now hands TX over on the no-link path too.
+  LED 0 and the UART `LINK:` line still report the start-up check only.
+
 - Arty demo and L3 helpers, hardening after an external probe of the demo:
   - The Arty `test_sequencer` (Verilog and VHDL) enabled the MAC with CTRL
     `0x07`, so the demo ran in promiscuous mode and answered frames sent to

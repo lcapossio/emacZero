@@ -8,10 +8,14 @@
 // there, with a non-default OUR_MAC and a slow AXI-Lite slave:
 //   T1: three writes, in order: MAC_LO = OUR_MAC[31:0], MAC_HI =
 //       OUR_MAC[47:32], CTRL = 0x3 (tx_en, rx_en, promisc off)
-//   T2: link down -> S_PRINT_DONE afterwards, no TX
+//   T2: link down -> S_PRINT_DONE afterwards, no TX, and TX handed over
+//       (arp_tx_active low) on entering it, so ARP/ICMP/UDP work once a cable
+//       is plugged in
 //   T3: link up -> the gratuitous ARP goes out with OUR_MAC as Ethernet source
-//       and sender hardware address
-//   T4: running the step again (en_step back to 0) repeats the same writes
+//       and sender hardware address, tlast on byte 42 only, and TX held
+//       (arp_tx_active) on every byte
+//   T4: the step leaves en_step at 0, so running it again repeats the same
+//       writes (checked before the reset that T3 needs for a held TX)
 // Verilog 2001
 // =============================================================================
 `timescale 1ns / 1ps
@@ -130,10 +134,19 @@ module tb_test_sequencer_mac;
     end
 
     // ---- TX capture ----
+    // tx_tready is tied high, so every valid beat is taken.
     reg [7:0] txb [0:63];
     integer   n_tx = 0;
+    integer   n_unheld = 0;     // beats sent while arp_tx_active was low
+    integer   n_tlast = 0;
+    integer   tlast_at = -1;    // beat index of the last tlast
     always @(posedge clk) if (tx_tvalid) begin
         if (n_tx < 64) txb[n_tx] = tx_tdata;
+        if (!arp_tx_active) n_unheld = n_unheld + 1;
+        if (tx_tlast) begin
+            n_tlast  = n_tlast + 1;
+            tlast_at = n_tx;
+        end
         n_tx = n_tx + 1;
     end
 
@@ -161,6 +174,7 @@ module tb_test_sequencer_mac;
         repeat (2) @(negedge clk);
 
         // T1/T2: link down
+        check("T2 TX held after reset", arp_tx_active == 1'b1);
         n_wr = 0; n_tx = 0;
         run_en_mac(1'b0);
         check("T1 three CSR writes", n_wr == 3);
@@ -168,18 +182,30 @@ module tb_test_sequencer_mac;
         check("T1 write 1 MAC_HI", wr_addr[1] == 8'h10 && wr_data[1] == {16'd0, MAC[47:32]} && wr_strb[1] == 4'hF);
         check("T1 write 2 CTRL = 0x3", wr_addr[2] == 8'h04 && wr_data[2] == 32'h3 && wr_strb[2] == 4'hF);
         check("T2 link down: S_PRINT_DONE", u_dut.state == S_PRINT_DONE);
+        check("T2 TX released at S_PRINT_DONE", arp_tx_active == 1'b0);
         repeat (20) @(negedge clk);
         check("T2 link down: no TX", n_tx == 0);
         check("T2 no further writes", n_wr == 3);
+        check("T2 TX still released", arp_tx_active == 1'b0);
+        check("T4 en_step back to 0", u_dut.en_step == 2'd0);
+
+        // Back to the state after reset (TX held) for the link-up case
+        rst_n = 1'b0;
+        repeat (2) @(negedge clk);
+        rst_n = 1'b1;
+        repeat (2) @(negedge clk);
 
         // T3/T4: link up, step runs again from en_step 0
-        n_wr = 0; n_tx = 0;
+        n_wr = 0; n_tx = 0; n_unheld = 0; n_tlast = 0; tlast_at = -1;
         run_en_mac(1'b1);
         check("T4 rerun: three CSR writes", n_wr == 3);
         check("T4 rerun: same order", wr_addr[0] == 8'h0C && wr_addr[1] == 8'h10 && wr_addr[2] == 8'h04);
         check("T3 link up: S_SEND_ARP", u_dut.state == S_SEND_ARP);
         repeat (200) @(negedge clk);
         check("T3 ARP is 42 bytes", n_tx == 42);
+        check("T3 one tlast, on byte 42", n_tlast == 1 && tlast_at == 41);
+        check("T3 TX held on every ARP byte", n_unheld == 0);
+        check("T3 TX still held after the ARP", arp_tx_active == 1'b1);
         ok = 1'b1;
         for (i = 0; i < 6; i = i + 1) begin
             if (txb[6 + i]  != MAC[47 - 8*i -: 8]) ok = 1'b0;

@@ -110,7 +110,7 @@ not normal regression steps:
 
 | LED | Meaning |
 |-----|---------|
-| 0 | Link up |
+| 0 | Link up at the start-up check (not updated afterwards) |
 | 1 | PHY ID verified |
 | 2 | TX frame sent |
 | 3 | RX frame received |
@@ -321,7 +321,9 @@ payload is expected on a 100 Mbps Ethernet link with 1472-byte UDP payloads.
 - No UART output: specify `--port PORT`; confirm the Arty USB UART channel is
   visible to the OS.
 - UART sees version but link is down: check Ethernet cable, switch/NIC link,
-  and PHY autonegotiation.
+  and PHY autonegotiation. The board still answers ARP and ping once the link
+  comes up, but skips the gratuitous ARP and leaves LED 0 off; press BTN0
+  (reset) with the cable in for the full UART check.
 - UDP stats probe times out: confirm the release bitstream is programmed, the
   host NIC is on `192.168.137.0/24`, and firewall rules allow UDP replies.
 - FPGA->host blast has high loss: increase host socket buffers if needed,
