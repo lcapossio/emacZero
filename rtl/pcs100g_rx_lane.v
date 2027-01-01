@@ -329,7 +329,10 @@ module pcs100g_rx_lane #(
         end
     endfunction
 
-    reg        bip_ok;              // accumulators started at a marker
+    // accumulators started at a marker: one seen while searching, or any
+    // marker slot while locked (a bit error in the marker does not move the
+    // slot, so the next period is still checked)
+    reg        bip_ok;
     // restart the accumulators: a marker while searching, or any marker slot
     wire       bip_rs = sb_valid && block_lock &&
                         ((am_st == S_SRCH && is_am) || (am_st != S_SRCH && at_slot));
@@ -362,7 +365,7 @@ module pcs100g_rx_lane #(
         else if (!block_lock)
             bip_ok <= 1'b0;
         else if (bip_rs)
-            bip_ok <= is_am;
+            bip_ok <= is_am || am_lock;
         else if (am_st == S_SRCH)
             bip_ok <= 1'b0;
     end

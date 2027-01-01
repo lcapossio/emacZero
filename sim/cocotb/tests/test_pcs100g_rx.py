@@ -10,8 +10,12 @@ skips one bit of the lane, as on the GTYE4 model.
   loop_skew      random skew per lane (under half a marker period): lock, deskew, and the RX block stream
                  equals the TX input stream; BIP clean
   loop_swap      as loop_skew with the physical lanes permuted
-  bit_errors     single bit flips after lock: BIP3 errors on the hit PCS
-                 lanes only, locks held
+  bit_errors     single bit flips in data blocks after lock: one BIP3 error
+                 per flip, on the hit PCS lanes only, locks held
+  marker_errors  single bit flips in marker fields: two BIP3 errors for the
+                 BIP3 field (that marker's check and the next period, which
+                 covers the marker), one otherwise, also for the marker bytes
+                 of the lane's first PCS lane (the slot stays known)
   hi_ber         a burst of sync header errors raises hi_ber, which clears
                  after a clean window; locks come back
   hi_ber_edge    BER_COUNT - 1 bad headers in a window leave hi_ber low; the
@@ -51,6 +55,13 @@ SUITES = {
 M64 = (1 << 64) - 1
 M128 = (1 << 128) - 1
 
+# Table 82-2: {M2, M1, M0} per PCS lane
+AM_M = [0x2168C1, 0x8E719D, 0xE84B59, 0x7B954D, 0x0907F5, 0xC214DD,
+        0x264A9A, 0x66457B, 0x7624A0, 0xFBC968, 0x996CFD, 0x5591B9,
+        0xB2B95C, 0xBDF81A, 0xCAC783, 0xCD3635, 0x4C31C4, 0xB7D6AD,
+        0x2A665F, 0xE5F0C0]
+AM_LANE = {m: n for n, m in enumerate(AM_M)}
+
 
 class Channel:
     """Four lanes of serial bits ('0'/'1' strings) between TX and RX."""
@@ -63,6 +74,31 @@ class Channel:
         self.ptr = [0] * 4
         self.flip = {}                         # rx lane -> [bit positions]
         self.skip = [0] * 4                    # extra bits to drop once
+        self.am_flip = {}                      # PCS lane -> marker block bit
+        self.txn = [0] * 4                     # TX bits sent per lane
+
+    def mark(self, m):
+        """Flip the requested block bit in the next marker of the PCS lanes
+        on TX lane m. A lane's superblock is five 66-bit units from a unit
+        boundary; serial bit 5k + i is bit k of block i (PCS lane m + 4i).
+        Check the superblocks that have just become complete."""
+        p = self.perm[m]
+        for back in (396, 330):
+            if self.txn[m] < back:
+                continue
+            at = len(self.buf[p]) - back
+            w = self.buf[p][at:at + 330]
+            blk0 = int(w[0::5][::-1], 2)        # bit k = serial bit 5k
+            if blk0 & 3 != 1 or (blk0 >> 2) & 0xFFFFFF != AM_M[m]:
+                continue
+            for i in range(5):
+                bit = self.am_flip.pop(m + 4 * i, None)
+                if bit is None:
+                    continue
+                k = at + 5 * bit + i
+                assert k >= self.ptr[p], "marker already received"
+                b = self.buf[p]
+                self.buf[p] = b[:k] + ("1" if b[k] == "0" else "0") + b[k + 1:]
 
     def push(self, txdata, txheader):
         for m in range(4):
@@ -71,6 +107,9 @@ class Channel:
             bits = (f"{(h >> 4) & 1}{(h >> 3) & 1}{d >> 64:064b}"
                     f"{(h >> 1) & 1}{h & 1}{d & M64:064b}")
             self.buf[self.perm[m]] += bits
+            self.txn[m] += 132
+            if self.am_flip:
+                self.mark(m)
 
     def pull(self, slip):
         data = hdr = 0
@@ -245,6 +284,12 @@ async def bit_errors(dut):
     await b.start()
     await b.wait_aligned(30000)
     await b.run(200)
+    # flip half a marker period after RX lane 2's marker slot, so that every
+    # flip hits a data block (marker_errors covers the markers)
+    lane = dut.u_rx.g_lane[2].u_lane
+    while not (int(lane.sb_valid.value) and int(lane.sb_am_pos.value)):
+        await b.run(1)
+    await b.run(5 * int(dut.AM_FRAMES.value) // 2)
     b.bip = [0] * 20
     # one flip in RX lane 2 per marker period
     hits = 0
@@ -259,6 +304,39 @@ async def bit_errors(dut):
     assert lanes_hit and all(10 <= i < 15 for i in lanes_hit), b.bip
     assert sum(b.bip) == hits, (sum(b.bip), hits, b.bip)
     dut._log.info("BIP errors %s for %d flips", b.bip, hits)
+
+
+@cocotb.test()
+async def marker_errors(dut):
+    rng = random.Random(cocotb.RANDOM_SEED + 7)
+    # skew of 1000 bits or more: a marker is still in the channel when its
+    # superblock is complete, so the flip lands before the RX reads it
+    b = Bench(dut, rng, [rng.randrange(1000, 3000) for _ in range(4)],
+              [0, 1, 2, 3])
+    await b.start()
+    await b.wait_aligned(30000)
+    await b.run(200)
+    period = 5 * int(dut.AM_FRAMES.value)
+    b.bip = [0] * 20
+    # (PCS lane, marker block bit, BIP3 errors); block bits: 2..25 M0-M2,
+    # 26..33 BIP3, 34..57 ~M0-M2, 58..65 ~BIP3
+    cases = [(rng.randrange(4), rng.randrange(2, 26), 1),   # first PCS lane
+             (rng.randrange(4, 20), rng.randrange(2, 26), 1),
+             (rng.randrange(20), rng.randrange(26, 34), 2),
+             (rng.randrange(20), rng.randrange(34, 58), 1),
+             (rng.randrange(20), rng.randrange(58, 66), 1)]
+    want = [0] * 20
+    for lane, bit, n in cases:
+        b.ch.am_flip[lane] = bit
+        await b.run(2 * period)
+        assert not b.ch.am_flip, ("marker not found", lane)
+        # RX lane m, block i carries PCS lane m + 4 i (no lane swap here)
+        want[5 * (lane % 4) + lane // 4] += n
+    await b.run(2 * period)
+    assert int(dut.block_lock.value) == 0xF and int(dut.am_lock.value) == 0xF
+    assert int(dut.aligned.value) == 1
+    assert b.bip == want, (cases, b.bip, want)
+    dut._log.info("marker flips %s: BIP errors %s", cases, b.bip)
 
 
 @cocotb.test()

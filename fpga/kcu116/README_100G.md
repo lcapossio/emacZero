@@ -123,6 +123,8 @@ From the repository root (the fcapz submodule must be checked out):
 vivado -mode batch -source fpga/kcu116/scripts/build_kcu116_100g.tcl
 vivado -mode batch -source fpga/kcu116/scripts/program_kcu116_100g.tcl
 python fpga/kcu116/scripts/kcu116_100g_test.py status
+python fpga/kcu116/scripts/kcu116_100g_test.py reset
+python fpga/kcu116/scripts/kcu116_100g_test.py run --loopback pcs --len 60
 python fpga/kcu116/scripts/kcu116_100g_test.py run --loopback pma --len 60 --seconds 10
 python fpga/kcu116/scripts/kcu116_100g_test.py run --loopback pma --len 1514
 python fpga/kcu116/scripts/kcu116_100g_test.py run --loopback pma --sweep --len 9000
@@ -130,9 +132,11 @@ python fpga/kcu116/scripts/kcu116_100g_test.py run --loopback pma --len 512 --in
 python fpga/kcu116/scripts/kcu116_100g_test.py run --len 1514 --seconds 10
 ```
 
-`run` does the following:
+`reset` resets the whole GT quad and waits for QPLL0 lock and TX / RX reset
+done. `run` does the following:
 
-1. Sets the loopback and restarts the RX path.
+1. Sets the loopback and the lane polarity (`--txpol`, `--rxpol`: 4-bit
+   masks, bit i for cage i), and restarts the RX path.
 2. Waits for the PCS to align.
 3. Clears the counters, runs the generator, stops it and lets the link
    drain.
@@ -150,6 +154,47 @@ The EIO bit maps are at the end of `fpga/kcu116/rtl/kcu116_100g_top.v`.
 The status word reads 0x100E0001. The frequency meters read about 13.1 M (156.25 MHz)
 for the reference and 16.4 M (195.3125 MHz) for the user clocks per
 83.9 ms window.
+
+## Bring-up checklist
+
+Work down the list; each step assumes the ones before it passed. The
+internal loopbacks (steps 3 and 4) need no modules and were simulated to
+pass with the GTYE4 models, so a failure there points at the build or the
+board, not the cabling.
+
+1. **LEDs after programming.** LED 7 blinks (heartbeat), LED 0 (QPLL0
+   lock), 1 and 2 (TX and RX reset done) are on.
+   - LED 7 dark: the 50 MHz control clock (SYSCLK_300 / 6) is not running.
+     The EIO runs on JTAG TCK, so `status` still answers, but the clock
+     meters and the GT resets, which run on the 50 MHz clock, are stuck.
+2. **`status`.** The status word is 0x100E0001; anything else is refused
+   as the wrong bitstream, or the wrong JTAG target (`--tap`).
+   - refclk 156.250 MHz. Zero or another value: the Si570 is not at its
+     156.25 MHz power-up default or does not reach MGTREFCLK1 of quad 226.
+     QPLL0 cannot make 25.78125 Gb/s without it.
+   - QPLL0 lock 0 with a good refclk: check the build log's reference
+     clock line (it must show GTREFCLK10), then `reset`.
+   - tx_clk and rx_clk 195.3125 MHz with TX and RX done: both GT sides
+     are up. The reset sequencer retries each step every 20 ms, so a done
+     bit that stays low is a persistent fault; `reset` starts over.
+3. **`run --loopback pcs --len 60`.** TX to RX inside each GT's PCS, no
+   serializer: checks the fabric, the clocks, the gearbox and the
+   MAC/PCS.
+4. **`run --loopback pma`**, at 60 and 1514 bytes, with `--sweep`, and
+   with `--inject` / `--line-inject`: adds the serializer and the CDR.
+5. **External loopback** (modules or fibre): `run --len 1514`. The status
+   lines show four bits per field, one per cage (bit i = cage i):
+   - CDR lock low on a cage: no signal there. Check the module or fibre,
+     the TX enable jumper, and that the laser-off bit is clear.
+   - CDR locked but block lock low: signal integrity. Try `--lpm`.
+   - Block lock on all four cages but AM lock low on one, so no
+     alignment: likely a P/N swap on that cage. Retry with that cage's
+     bit in `--rxpol` (or `--txpol`). Simulated: with one RX lane
+     inverted the PCS never aligns, and `--rxpol` brings it back.
+   - BIP errors: bit 5p + i of the BIP lane mask is cage p, block i of
+     its superblock (PCS lane p + 4i when no lanes are swapped).
+   - Alignment losses or a high BER on a working link: marginal signal.
+     Try `--lpm`, a clean fibre or another module.
 
 ## LEDs
 
@@ -193,8 +238,9 @@ for the reference and 16.4 M (195.3125 MHz) for the user clocks per
 - **cocotb suites** (`sim/cocotb`, `python run.py --suite NAME`):
   - `pcs100g_tx`, `pcs100g_tx_am1`, `pcs100g_loop`, `pcs100g_loop_noperm`:
     PCS TX against a Python model, then TX to RX through a lane model. Covers
-    lane skew and swap, bit errors (BIP), high BER (including the exact
-    threshold at the window edges) and relock.
+    lane skew and swap, bit errors in data blocks and in every marker field
+    (BIP: one error per flip, two for a flipped BIP3 field), high BER
+    (including the exact threshold at the window edges) and relock.
   - `eth100g_crc`: the FCS against zlib.crc32.
   - `eth_mac_100g_tx`, `eth_mac_100g_tx_dic3`, `eth_mac_100g_rx`: the MACs
     against a Python model (`lib/eth100g_seg.py`).
@@ -237,6 +283,21 @@ for the reference and 16.4 M (195.3125 MHz) for the user clocks per
   - The clear control zeroed the counters.
   - This run found the reference clock pin bug described under
     Transceivers.
+  - With the external loop cut, `--loopback pcs` and `--loopback pma`
+    gave the same result (aligned at 55 us, 4327 and 4328 frames sent).
+  - With the real parameters (`AM_FRAMES` 8192, the real BER window and
+    reset timeouts): aligned at 639 us, then 310 us of 60-byte frames,
+    46132 sent, line rate, the same 2 bad frames from the 2 injections.
+  - With RX lane 2's P/N swapped: block lock on all four lanes, marker
+    lock on three, no alignment; `--rxpol 0x4` brought the link back.
+- **Host script dry run.** `python -m pytest tests/test_kcu116_100g_host.py`
+  runs `kcu116_100g_test.py` against a model of the board's EIO vector:
+  pass cases, the control bits it writes, counter wrap, and each fault the
+  script must report (no lock, high BER, alignment loss, BIP, dropped or
+  bad frames, low rate, wrong build).
+- **Seed sweep.** Beyond the default seed: 20 seeds on the eight fast
+  100G suites and 6 on the two PCS loops and the system and PCS
+  generator loops. The PCS loop sweep found the marker BIP case above.
 - **Lint and elaboration.**
   - Verilator `-Wall` lint of the PCS, MACs, generator, checker, injector
     and `gt100g_quad` (with port stubs of the UNISIM primitives).

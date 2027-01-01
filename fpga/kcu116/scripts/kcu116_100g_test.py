@@ -10,13 +10,17 @@ must be looped back (SFP28 loopback modules, or a fibre from each cage's TX
 to its own RX), unless --loopback pma / pcs loops the GTs internally.
 
     python fpga/kcu116/scripts/kcu116_100g_test.py status
+    python fpga/kcu116/scripts/kcu116_100g_test.py reset
     python fpga/kcu116/scripts/kcu116_100g_test.py run --loopback pma --len 60
     python fpga/kcu116/scripts/kcu116_100g_test.py run --len 1514 --seconds 10
     python fpga/kcu116/scripts/kcu116_100g_test.py run --sweep --len 9000
     python fpga/kcu116/scripts/kcu116_100g_test.py run --len 512 --inject 3 --line-inject 2
 
 status  prints the GT / PCS state, the clock meters and the counters.
-run     sets the loopback (none / pcs / pma), restarts the RX path, waits for
+reset   resets the whole GT quad (QPLL0 and all four channels) and waits for
+        QPLL0 lock and TX / RX reset done.
+run     sets the loopback (none / pcs / pma) and the lane polarity
+        (--txpol / --rxpol, one bit per cage), restarts the RX path, waits for
         the PCS to align, clears the counters, runs the generator for
         --seconds (up to 25) with --len byte frames (no FCS; --sweep steps
         60..len), stops it and lets the link drain. PASS when the PCS stayed aligned
@@ -72,6 +76,7 @@ STABLE_MASK = ((1 << EIO_IN_W) - 1) & ~METER_MASK
 LOOPBACK = {"none": 0, "pcs": 1, "pma": 2}
 B_LPM, B_RXRST, B_GTRST, B_GEN, B_SWEEP = 3, 4, 5, 6, 7
 B_INJ, B_LINE_INJ, B_CLEAR, B_LASER_OFF = 8, 9, 10, 11
+F_TXPOL, F_RXPOL = 12, 16        # 4 bits each, bit i = cage / GT lane i
 F_LEN = 32
 WINDOW_S = (1 << 22) / 50e6      # frequency meter window
 RATE_MIN = 0.98
@@ -171,10 +176,31 @@ def cmd_status(b, args):
     return 0
 
 
+def cmd_reset(b, args):
+    b.set_bit(B_GEN, False)
+    b.pulse(B_GTRST)
+    t_end = time.time() + 2.0
+    while True:
+        f = b.read()
+        up = f["qpll0lock"] and f["tx_done"] and f["rx_done"]
+        if up or time.time() > t_end:
+            break
+        time.sleep(0.05)
+    show(f)
+    if not up:
+        print("FAIL: QPLL0 lock %d, TX reset done %d, RX reset done %d after "
+              "the GT reset" % (f["qpll0lock"], f["tx_done"], f["rx_done"]))
+        return 1
+    print("GT reset done")
+    return 0
+
+
 def cmd_run(b, args):
     b.set_bit(B_GEN, False)
     b.set_field(0, 3, LOOPBACK[args.loopback])
     b.set_bit(B_LPM, args.lpm)
+    b.set_field(F_TXPOL, 4, args.txpol)
+    b.set_field(F_RXPOL, 4, args.rxpol)
     b.set_field(F_LEN, 16, args.len)
     b.set_bit(B_SWEEP, args.sweep)
     b.pulse(B_RXRST)
@@ -246,9 +272,14 @@ def main():
     p.add_argument("--tap", default="xcku5p")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status")
+    sub.add_parser("reset")
     r = sub.add_parser("run")
     r.add_argument("--loopback", choices=list(LOOPBACK), default="none")
     r.add_argument("--lpm", action="store_true", help="RX LPM instead of DFE")
+    r.add_argument("--txpol", type=lambda v: int(v, 0), default=0,
+                   help="invert TX polarity, bit i = cage i (e.g. 0x5)")
+    r.add_argument("--rxpol", type=lambda v: int(v, 0), default=0,
+                   help="invert RX polarity, bit i = cage i")
     r.add_argument("--len", type=int, default=1514)
     r.add_argument("--sweep", action="store_true")
     r.add_argument("--seconds", type=float, default=5.0)
@@ -259,6 +290,8 @@ def main():
         # checked before the JTAG connection is opened
         if not 60 <= args.len <= 65535:
             p.error("--len must be 60..65535")
+        if not (0 <= args.txpol <= 15 and 0 <= args.rxpol <= 15):
+            p.error("--txpol and --rxpol are 4-bit masks (0..0xF)")
         if args.inject < 0 or args.line_inject < 0:
             p.error("--inject and --line-inject must not be negative")
         if not 0 < args.seconds <= MAX_SECONDS:
@@ -266,7 +299,8 @@ def main():
                     "wrap after about 29 s of 60-byte frames" % MAX_SECONDS)
     b = Board(args)
     try:
-        return {"status": cmd_status, "run": cmd_run}[args.cmd](b, args)
+        return {"status": cmd_status, "reset": cmd_reset,
+                "run": cmd_run}[args.cmd](b, args)
     finally:
         b.close()
 
